@@ -1,0 +1,10 @@
+{
+  "name": "how-a-computer-thinks",
+  "private": true,
+  "description": "A 13-step 3D explainer: from a wooden counting wheel to Nvidia Blackwell",
+  "scripts": {
+    "serve": "python3 -m http.server 8765",
+    "test-page": "bash scripts/make-test.sh"
+  },
+  "devDependencies": { "three": "0.160.0" }
+}

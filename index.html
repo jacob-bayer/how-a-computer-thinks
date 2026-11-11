@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How a Computer Thinks</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* layout: one column; a lit workbench viewport on top, the step's title, caption and transport below */
+  --bg:#13110e;
+  --panel:#1b1814;
+  --ink:#efe8dc;
+  --dim:#a39a8c;
+  --line:#2f2a23;
+  --amber:#ffb547;
+  --display:"Archivo","Arial Narrow",Arial,sans-serif;
+  --body:"Source Serif 4",Georgia,"Times New Roman",serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font-family:var(--body);-webkit-font-smoothing:antialiased}
+.wrap{max-width:820px;margin:0 auto;padding:32px 20px 48px;display:flex;flex-direction:column;gap:20px}
+header{display:flex;flex-direction:column;gap:8px}
+h1{font-family:var(--display);font-stretch:72%;font-weight:800;text-transform:uppercase;font-size:clamp(34px,7vw,52px);line-height:.92;margin:0;text-wrap:balance}
+h1 span{color:var(--amber)}
+.sub{margin:0;color:var(--dim);font-size:17px;line-height:1.45;max-width:54ch}
+.stage{position:relative;background:#16130f;border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer;aspect-ratio:5/4}
+canvas{display:block;width:100%;height:100%;transition:opacity .35s ease}
+canvas.out{opacity:0}
+.labels{position:absolute;inset:0;pointer-events:none}
+.lab{position:absolute;transform:translate(-50%,-50%);font-family:var(--mono);font-size:13px;line-height:1;color:var(--ink);background:rgba(22,19,15,.78);border:1px solid #3a332a;padding:4px 7px;border-radius:4px;white-space:nowrap}
+.lab.hot{color:#1a1208;background:var(--amber);border-color:var(--amber)}
+.lab.big{font-size:17px;font-weight:600;padding:5px 9px}
+.viewer{position:relative}
+.readout{position:absolute;left:12px;top:12px;font-family:var(--mono);font-size:13.5px;line-height:1.55;color:var(--ink);background:rgba(22,19,15,.8);border:1px solid #3a332a;border-radius:6px;padding:8px 11px;white-space:pre;pointer-events:none;font-variant-numeric:tabular-nums}
+.readout:empty{display:none}
+.readout .hot{color:var(--amber)}
+.readout .dim{color:#7d7468}
+.big{position:absolute;left:0;right:0;bottom:9%;text-align:center;font-family:var(--display);font-weight:800;font-stretch:80%;font-size:clamp(30px,7vw,54px);color:var(--amber);text-shadow:0 0 24px rgba(255,170,60,.45);pointer-events:none;opacity:0;transition:opacity .6s ease}
+.big small{display:block;font-family:var(--mono);font-weight:500;font-size:15px;color:var(--ink);text-shadow:none;margin-top:6px}
+.pz{position:absolute;right:12px;top:12px;width:30px;height:30px;border-radius:6px;background:rgba(22,19,15,.8);border:1px solid #3a332a;display:none;align-items:center;justify-content:center;gap:4px}
+.pz i{display:block;width:4px;height:12px;background:var(--ink);border-radius:1px}
+.pz.on{display:flex}
+.step{display:flex;flex-direction:column;gap:10px}
+.meta{display:flex;align-items:baseline;gap:14px}
+.num{font-family:var(--mono);font-size:15px;color:var(--amber);font-variant-numeric:tabular-nums;white-space:nowrap}
+h2{font-family:var(--display);font-stretch:88%;font-weight:700;font-size:28px;line-height:1.1;margin:0;text-wrap:balance}
+.cap{font-size:18.5px;line-height:1.55;margin:0;max-width:62ch;min-height:4.7em}
+.fade{animation:fadein .45s ease both}
+@keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.controls{display:flex;align-items:center;gap:10px}
+.btn{appearance:none;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-family:var(--mono);font-size:14px;height:40px;min-width:44px;padding:0 14px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
+.btn:hover{border-color:#4a4236}
+.btn:focus-visible,.seg:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.btn svg{width:14px;height:14px;fill:currentColor}
+.btn.play{min-width:96px}
+.track{display:grid;grid-template-columns:repeat(13,1fr);gap:4px;flex:1}
+.seg{appearance:none;border:0;padding:0;height:28px;background:transparent;cursor:pointer;display:flex;align-items:center}
+.seg i{display:block;width:100%;height:4px;border-radius:2px;background:var(--line);overflow:hidden;position:relative}
+.seg i b{position:absolute;inset:0 auto 0 0;background:var(--amber);width:0}
+.seg[aria-current="step"] i{height:6px}
+.foot{color:var(--dim);font-size:14px;font-family:var(--mono);margin:0}
+.err{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;font-family:var(--mono);font-size:14px;color:var(--dim)}
+@media (max-width:560px){
+  .wrap{padding:20px 0 36px;gap:16px}
+  header,.step,.foot{padding:0 16px}
+  .stage{border-radius:0;border-left:0;border-right:0}
+  .controls{flex-wrap:wrap;padding:0 16px}
+  .track{order:-1;flex-basis:100%}
+  .cap{font-size:17.5px}
+  h2{font-size:24px}
+  .readout{position:static;margin:10px 16px 0;font-size:13px;display:block;min-height:calc(4 * 1.55em + 14px);white-space:pre-wrap}
+  .readout:empty{display:block}
+  .lab{font-size:11.5px;padding:3px 5px}
+  .lab.big{font-size:14px}
+}
+@media (prefers-reduced-motion:reduce){.fade{animation:none}canvas{transition:none}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>How a computer <span>thinks</span></h1>
+    <p class="sub">Thirteen small steps, from a wooden counting wheel to Nvidia's Blackwell GPU.</p>
+  </header>
+
+  <div class="viewer">
+  <div class="stage" id="stage" title="Tap to pause or play">
+    <canvas id="cv" aria-label="Animated machine"></canvas>
+    <div class="labels" id="labels"></div>
+    <div class="big" id="big"></div>
+    <div class="pz" id="pz"><i></i><i></i></div>
+    <div class="err" id="err">This page needs WebGL to draw the machine. Try a recent version of Chrome, Safari or Firefox.</div>
+  </div>
+  <div class="readout" id="ro"></div>
+  </div>
+
+  <div class="controls">
+    <button class="btn" id="prev" aria-label="Previous step"><svg viewBox="0 0 16 16"><path d="M11 2 4 8l7 6z"/></svg></button>
+    <button class="btn play" id="play" aria-label="Pause"><svg viewBox="0 0 16 16" id="playIcon"><path d="M4 2h3v12H4zM9 2h3v12H9z"/></svg><span id="playLabel">Pause</span></button>
+    <button class="btn" id="next" aria-label="Next step"><svg viewBox="0 0 16 16"><path d="M5 2l7 6-7 6z"/></svg></button>
+    <div class="track" id="track"></div>
+  </div>
+
+  <section class="step" aria-live="polite">
+    <div class="meta"><span class="num" id="num">01 / 13</span><h2 id="title"></h2></div>
+    <p class="cap" id="cap"></p>
+  </section>
+
+  <p class="foot">Tap the machine to pause. On a keyboard, the arrow keys step and space pauses.</p>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const TAU = Math.PI * 2, PI = Math.PI;
+const MONO = '"IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace';
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const ease = x => x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+const lerp = (a, b, f) => a + (b - a) * f;
+const bitsOf = (v, n = 4) => v.toString(2).padStart(n, '0');
+const bitAt = (v, i) => (v >> i) & 1;
+function rng(seed){ return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const $ = id => document.getElementById(id);
+
+/* ---------- renderer ---------- */
+const cv = $('cv');
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); }
+catch (e) { $('err').style.display = 'flex'; throw e; }
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const world = new THREE.Scene();
+const BG = new THREE.Color('#16130f');
+world.background = BG;
+world.fog = new THREE.Fog(BG, 11, 24);
+const pmrem = new THREE.PMREMGenerator(renderer);
+world.environment = pmrem.fromScene(new RoomEnvironment(), .04).texture;
+const camera = new THREE.PerspectiveCamera(36, 1.25, .1, 80);
+const key = new THREE.DirectionalLight(0xffe4bd, 2.4);
+key.position.set(4, 8, 5); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 30 });
+key.shadow.bias = -.0004; key.shadow.normalBias = .02;
+world.add(key);
+world.add(new THREE.HemisphereLight(0xfff0d8, 0x2a1c10, .55));
+const rim = new THREE.DirectionalLight(0x9fc4ff, .5); rim.position.set(-5, 4, -4); world.add(rim);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ color: 0x1c1813, roughness: .95 }));
+floor.rotation.x = -PI / 2; floor.position.y = -.42; floor.receiveShadow = true; world.add(floor);
+
+/* ---------- textures and materials ---------- */
+function canvasTex(w, h, draw, repeat){
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  if (repeat){ t.wrapS = t.wrapT = THREE.RepeatWrapping; }
+  return t;
+}
+function woodTex(base, grain){
+  return canvasTex(512, 512, (x, w, h) => {
+    x.fillStyle = base; x.fillRect(0, 0, w, h);
+    const r = rng(base.length * 97 + grain.length);
+    for (let i = 0; i < 170; i++){
+      const y0 = r() * h, a = 2 + r() * 7, f = .004 + r() * .01, ph = r() * TAU;
+      x.strokeStyle = grain; x.globalAlpha = .06 + r() * .22; x.lineWidth = .6 + r() * 2.4;
+      x.beginPath(); for (let px = 0; px <= w; px += 8){ const y = y0 + Math.sin(px * f + ph) * a + Math.sin(px * f * 3.1 + ph) * a * .3; px ? x.lineTo(px, y) : x.moveTo(px, y); } x.stroke();
+    }
+    x.globalAlpha = 1;
+  }, true);
+}
+const MAT = {
+  wood: new THREE.MeshStandardMaterial({ map: woodTex('#8e5f37', '#4e2f17'), roughness: .55 }),
+  woodDark: new THREE.MeshStandardMaterial({ map: woodTex('#5b3b22', '#2c1a0c'), roughness: .6 }),
+  brass: new THREE.MeshStandardMaterial({ color: 0xd2aa58, metalness: .82, roughness: .3 }),
+  steel: new THREE.MeshStandardMaterial({ color: 0xaeb6bf, metalness: 1, roughness: .33 }),
+  iron: new THREE.MeshStandardMaterial({ color: 0x3b3d42, metalness: .75, roughness: .45 }),
+  copper: new THREE.MeshStandardMaterial({ color: 0xb8713a, metalness: 1, roughness: .32 }),
+  ivory: new THREE.MeshStandardMaterial({ color: 0xece2c8, roughness: .55 }),
+  silicon: new THREE.MeshStandardMaterial({ color: 0x3a4658, metalness: .85, roughness: .2 }),
+  dark: new THREE.MeshStandardMaterial({ color: 0x24211d, roughness: .7 }),
+};
+function glowing(base){ const m = base.clone(); m.emissive = new THREE.Color(0xff9a2e); m.emissiveIntensity = 0; return m; }
+function glow(m, v){ m.emissiveIntensity = v * .75; }
+
+/* ---------- geometry helpers ---------- */
+function mk(geo, mat, x = 0, y = 0, z = 0){ const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; return m; }
+const box = (w, h, d, mat, x, y, z) => mk(new THREE.BoxGeometry(w, h, d), mat, x, y, z);
+function rodX(len, r, mat, x, y, z){ const g = new THREE.CylinderGeometry(r, r, len, 28); g.rotateZ(PI / 2); return mk(g, mat, x, y, z); }
+function rodY(len, r, mat, x, y, z){ return mk(new THREE.CylinderGeometry(r, r, len, 24), mat, x, y, z); }
+function rodZ(len, r, mat, x, y, z){ const g = new THREE.CylinderGeometry(r, r, len, 24); g.rotateX(PI / 2); return mk(g, mat, x, y, z); }
+function board(w, d){ const g = new THREE.Group(); g.add(box(w, .28, d, MAT.wood, 0, -.14, 0)); g.add(box(w + .1, .1, d + .1, MAT.woodDark, 0, -.33, 0)); return g; }
+const post = (x, h, z = 0, d = .55) => box(.26, h + .12, d, MAT.woodDark, x, (h + .12) / 2, z);
+const axle = (x0, x1, y, z = 0) => rodX(x1 - x0, .06, MAT.steel, (x0 + x1) / 2, y, z);
+
+function wheelTex(labels, r, w){
+  const N = labels.length, W = 1024, H = Math.max(48, Math.round(W * w / (TAU * r)));
+  const len = Math.max(...labels.map(s => s.length));
+  return canvasTex(W, H, (x) => {
+    x.fillStyle = '#eee3c7'; x.fillRect(0, 0, W, H);
+    x.fillStyle = 'rgba(110,70,30,.22)'; x.fillRect(0, 0, W, H * .07); x.fillRect(0, H * .93, W, H * .07);
+    const cw = W / N; x.strokeStyle = 'rgba(90,60,30,.28)'; x.lineWidth = 2;
+    for (let k = 0; k <= N; k++){ x.beginPath(); x.moveTo(k * cw, H * .1); x.lineTo(k * cw, H * .9); x.stroke(); }
+    const fs = Math.min(cw * .7, H * .8 / (.62 * len));
+    x.fillStyle = '#2a1f15'; x.font = `600 ${fs}px ${MONO}`; x.textAlign = 'center'; x.textBaseline = 'middle';
+    labels.forEach((s, k) => { x.save(); x.translate((k + .5) * cw, H / 2); x.rotate(PI / 2); x.fillText(s, 0, fs * .05); x.restore(); });
+  });
+}
+function wheel(labels, r, w, rimMat = MAT.wood){
+  const g = new THREE.CylinderGeometry(r, r, w, 72, 1); g.rotateZ(PI / 2);
+  const side = new THREE.MeshStandardMaterial({ map: wheelTex(labels, r, w), roughness: .5 });
+  const m = mk(g, [side, rimMat, rimMat]); m.userData.N = labels.length; return m;
+}
+const setWheel = (w, v) => { w.rotation.x = TAU * (v + .5) / w.userData.N; };
+function frame(xc, len, y, r, N){
+  const g = new THREE.Group(), dy = r * Math.sin(PI / N) * 1.02, z = r * Math.cos(PI / N) + .05;
+  g.add(box(len, .035, .05, MAT.brass, xc, y + dy, z)); g.add(box(len, .035, .05, MAT.brass, xc, y - dy, z)); return g;
+}
+function gear(teeth, ro, ri, th, mat = MAT.brass){
+  const s = new THREE.Shape(), st = TAU / teeth;
+  for (let i = 0; i < teeth; i++){
+    const a = i * st, p = [[ri, a], [ro, a + st * .2], [ro, a + st * .5], [ri, a + st * .7]];
+    p.forEach(([rr, aa], k) => { const px = Math.cos(aa) * rr, py = Math.sin(aa) * rr; (i === 0 && k === 0) ? s.moveTo(px, py) : s.lineTo(px, py); });
+  }
+  s.closePath();
+  const hole = new THREE.Path(); hole.absarc(0, 0, .07, 0, TAU, true); s.holes.push(hole);
+  const geo = new THREE.ExtrudeGeometry(s, { depth: th, bevelEnabled: false, curveSegments: 6 });
+  geo.translate(0, 0, -th / 2); geo.rotateY(PI / 2);
+  return mk(geo, mat);
+}
+function crank(){
+  const g = new THREE.Group();
+  g.add(rodX(.16, .11, MAT.brass, 0, 0, 0));
+  g.add(box(.08, .64, .14, MAT.brass, 0, .3, 0));
+  g.add(rodX(.34, .065, MAT.woodDark, .2, .6, 0));
+  return g;
+}
+function fadeIn(obj, v){ obj.visible = v > .001; obj.scale.setScalar(Math.max(.001, v)); }
+
+/* ---------- overlay: labels and readout ---------- */
+const labelsEl = $('labels'), roEl = $('ro'), bigEl = $('big');
+let roCache = '', bigCache = '';
+function readout(html){ if (html !== roCache){ roEl.innerHTML = html; roCache = html; } }
+function big(html, on){ if (html !== bigCache){ bigEl.innerHTML = html; bigCache = html; } bigEl.style.opacity = on ? 1 : 0; }
+function lab(sc, text, pos, opt = {}){
+  const el = document.createElement('div'); el.className = 'lab' + (opt.big ? ' big' : ''); el.textContent = text; el.style.display = 'none';
+  labelsEl.appendChild(el);
+  const L = { el, pos: pos instanceof THREE.Vector3 ? pos : new THREE.Vector3(...pos), when: opt.when, hot: opt.hot, text: opt.text, obj: opt.obj };
+  (sc.labels = sc.labels || []).push(L); return L;
+}
+const tmpV = new THREE.Vector3();
+function placeLabels(sc, t){
+  const W = cv.clientWidth, H = cv.clientHeight;
+  for (const L of sc.labels || []){
+    const show = L.when ? L.when(t) : true;
+    if (!show){ L.el.style.display = 'none'; continue; }
+    tmpV.copy(L.pos); if (L.obj) L.obj.localToWorld(tmpV);
+    tmpV.project(camera);
+    if (tmpV.z > 1){ L.el.style.display = 'none'; continue; }
+    L.el.style.display = 'block';
+    L.el.style.left = ((tmpV.x + 1) / 2 * W).toFixed(1) + 'px';
+    L.el.style.top = ((1 - tmpV.y) / 2 * H).toFixed(1) + 'px';
+    if (L.text){ const s = L.text(t); if (L.el.textContent !== s) L.el.textContent = s; }
+    if (L.hot) L.el.classList.toggle('hot', !!L.hot(t));
+  }
+}
+function hideLabels(sc){ for (const L of sc.labels || []) L.el.style.display = 'none'; }
+const H_ = s => `<span class="hot">${s}</span>`, D_ = s => `<span class="dim">${s}</span>`;
+
+/* ---------- binary wheel rows (shared by steps 3, 4, 7) ---------- */
+const BIN = ['0', '1', '0', '1'];
+const XS4 = [1.05, .35, -.35, -1.05];
+function binaryRow(g, y, r = .5, w = .5){
+  const ws = XS4.map(x => { const m = wheel(BIN, r, w); m.position.set(x, y, 0); g.add(m); return m; });
+  g.add(frame(0, 2.75, y, r, 4));
+  const pins = ws.map((m, i) => { const pm = glowing(MAT.brass); const p = rodX(.14, .05, pm, -w / 2 - .09, r + .04, 0); m.add(p); return pm; });
+  return { ws, pins };
+}
+
+/* =================================================================
+   The thirteen steps
+   ================================================================= */
+const SCENES = [];
+const DIG10 = '0123456789'.split('');
+
+/* crank on a lower shaft; one pin per turn nudges a gear on the wheel shaft */
+function drive(g, xg, yTop, xEnd, teeth, gr){
+  const yL = yTop - gr - .3;
+  g.add(axle(xg - .12, xEnd + .1, yL));
+  const gearM = gear(teeth, gr, gr - .1, .07); gearM.position.set(xg, yTop, 0); g.add(gearM);
+  const disc = new THREE.Group(); disc.position.set(xg, yL, 0);
+  disc.add(rodX(.07, .2, MAT.brass, 0, 0, 0)); disc.add(rodX(.2, .045, MAT.steel, 0, .19, 0));
+  g.add(disc);
+  const cr = crank(); cr.position.set(xEnd, yL, 0); g.add(cr);
+  return { gearM, disc, cr, yL };
+}
+function setDrive(d, turns, wheelMesh){ const a = -TAU * turns; /* meshed shafts turn opposite ways */ d.disc.rotation.x = a; d.cr.rotation.x = a; if (wheelMesh) d.gearM.rotation.x = wheelMesh.rotation.x; }
+
+/* 1 */
+SCENES.push({
+  title: 'A number is a position',
+  text: 'Start with a wooden wheel printed with the digits 0 to 9. Each turn of the crank swings a pin past a gear on the wheel’s shaft and pushes the wheel forward one digit. Where the wheel points is the number. After 9 it comes back around to 0, and the ten is lost.',
+  dur: 12, cam: [[3.3, 2.5, 5.2], [.35, .95, 0]],
+  build(g){
+    g.add(board(3.6, 2.6)); g.add(post(-1.35, 1.25)); g.add(post(1.35, 1.25)); g.add(axle(-1.6, 1.6, 1.25));
+    this.w = wheel(DIG10, .9, .8); this.w.position.set(0, 1.25, 0); g.add(this.w);
+    g.add(frame(0, 1.0, 1.25, .9, 10));
+    this.d = drive(g, .5, 1.25, 2.05, 10, .55);
+    lab(this, 'crank', [2.3, 1.25, 0]); lab(this, 'pin', [.5, .1, .45]);
+  },
+  update(t){
+    const tt = Math.max(0, t - .6), n = Math.min(10, Math.floor(tt)), f = n >= 10 ? 0 : tt % 1;
+    const v = n + ease(seg(f, .55, .95)); setWheel(this.w, v);
+    setDrive(this.d, Math.min(tt, 10) - .75, this.w);
+    const turns = n + (f > .75 ? 1 : 0), rd = turns % 10;
+    readout(`turns of the crank  ${turns}\nwheel reads        ${H_(rd)}\n${turns >= 10 ? D_('the ten is lost') : D_(' ')}`);
+  }
+});
+
+/* 2 */
+SCENES.push({
+  title: 'Carrying the one',
+  text: 'Add a second wheel for the tens. A pin on the ones wheel nudges the tens wheel once per lap, so each time the ones roll from 9 back to 0, the tens move up one. The mechanical calculators of the 1600s, such as Schickard’s and Pascal’s, were built around this carry.',
+  dur: 15, cam: [[3.1, 2.4, 5.0], [.3, .95, 0]],
+  build(g){
+    g.add(board(3.5, 2.6)); g.add(post(-1.3, 1.2)); g.add(post(1.3, 1.2)); g.add(axle(-1.55, 1.5, 1.2));
+    this.ones = wheel(DIG10, .8, .66); this.ones.position.set(.42, 1.2, 0); g.add(this.ones);
+    this.tens = wheel(DIG10, .8, .66); this.tens.position.set(-.42, 1.2, 0); g.add(this.tens);
+    this.pm = glowing(MAT.brass);
+    this.ones.add(rodX(.16, .055, this.pm, -.42, .85, 0));
+    g.add(frame(0, 1.75, 1.2, .8, 10));
+    this.d = drive(g, .82, 1.2, 2.0, 10, .5);
+    lab(this, 'tens', [-.42, 2.2, 0]); lab(this, 'ones', [.42, 2.2, 0]);
+    lab(this, 'carry pin', [0, 2.4, .2], { when: () => this.carrying, hot: () => true });
+  },
+  update(t){
+    const tt = Math.max(0, t - .6), n = Math.min(13, Math.floor(tt)), f = n >= 13 ? 0 : tt % 1;
+    const base = 6 + n, e = ease(seg(f, .55, .95));
+    setWheel(this.ones, base + e);
+    setDrive(this.d, Math.min(tt, 13) - .75, this.ones);
+    const carry = base % 10 === 9 && n < 13;
+    setWheel(this.tens, Math.floor(base / 10) + (carry ? e : 0));
+    this.carrying = carry && f > .45 && f < .99;
+    glow(this.pm, this.carrying ? 1 : 0);
+    const shown = String(base + (f > .75 ? 1 : 0)).padStart(2, '0');
+    readout(`wheels read  ${H_(shown)}\n${this.carrying ? H_('carry: tens +1') : D_('no carry')}`);
+  }
+});
+
+/* 3 */
+SCENES.push({
+  title: 'Two digits instead of ten',
+  text: 'Give each wheel only two digits, 0 and 1. Each wheel now carries every second time it turns, and the row counts in binary. When 0111 becomes 1000, a single turn of the crank sets off three carries in a row. Each wheel is worth twice the one to its right, so the places are 1, 2, 4 and 8.',
+  dur: 16.5, cam: [[3.2, 2.6, 5.6], [.4, .9, 0]],
+  build(g){
+    g.add(board(4.2, 2.4)); g.add(post(-1.6, 1.15)); g.add(post(1.6, 1.15)); g.add(axle(-1.85, 1.85, 1.15));
+    Object.assign(this, binaryRow(g, 1.15));
+    this.d = drive(g, 1.37, 1.15, 2.3, 4, .42);
+    ['1', '2', '4', '8'].forEach((s, i) => lab(this, s, [XS4[i], 1.95, 0]));
+  },
+  update(t){
+    const tt = Math.max(0, t - .6), P = .95, n = Math.min(15, Math.floor(tt / P)), f = n >= 15 ? 0 : (tt % P) / P;
+    this.ws.forEach((w, i) => {
+      const changes = n < 15 && (n + 1) % (1 << i) === 0;
+      const fi = ease(seg(f, .3 + .12 * i, .55 + .12 * i));
+      setWheel(w, Math.floor(n / (1 << i)) + (changes ? fi : 0));
+      const carriesOut = n < 15 && (n + 1) % (1 << (i + 1)) === 0;
+      glow(this.pins[i], carriesOut && f > .3 + .12 * i && f < .7 + .12 * i ? 1 : 0);
+    });
+    setDrive(this.d, Math.min(tt / P, 15) - .42, this.ws[0]);
+    const shown = Math.min(15, n + (f > .9 ? 1 : 0));
+    readout(`binary   ${H_(bitsOf(shown))}\ndecimal  ${shown}`);
+  }
+});
+
+/* 4 */
+const A4 = 5, B4 = 3;
+const PLAN4 = (() => { const amt = [], cout = []; let c = 0; for (let i = 0; i < 4; i++){ const a = bitAt(A4, i), b = bitAt(B4, i); amt.push(b + c); const tot = a + b + c; c = tot >= 2 ? 1 : 0; cout.push(c); } return { amt, cout }; })();
+SCENES.push({
+  title: 'Adding',
+  text: 'Put a row of keys in front of the wheels. A pressed key turns its wheel one step on the next crank, and any carry passes to the left. Set the wheels to 5 (0101), press the keys for 3 (0011), turn the crank once, and the wheels read 8 (1000).',
+  dur: 10, cam: [[3.0, 2.9, 5.8], [.4, .8, .3]],
+  build(g){
+    g.add(board(4.2, 2.8)); g.add(post(-1.6, 1.15)); g.add(post(1.6, 1.15)); g.add(axle(-1.85, 1.85, 1.15));
+    Object.assign(this, binaryRow(g, 1.15));
+    this.d = drive(g, 1.37, 1.15, 2.3, 4, .42);
+    g.add(box(3.0, .14, .6, MAT.woodDark, 0, .07, .95));
+    this.keys = XS4.map(x => { const m = glowing(MAT.brass); const k = box(.32, .2, .34, m, x, .24, 1.05); g.add(k); return { k, m }; });
+    ['1', '2', '4', '8'].forEach((s, i) => lab(this, s, [XS4[i], 1.95, 0]));
+    lab(this, 'keys', [-1.85, .3, 1.05]);
+  },
+  update(t){
+    const press = ease(seg(t, .8, 1.3)) * (1 - ease(seg(t, 7.2, 7.7)));
+    this.keys.forEach(({ k, m }, i) => { const b = bitAt(B4, i); k.position.z = 1.05 - .3 * press * b; glow(m, b * press * .8); });
+    let done = true;
+    this.ws.forEach((w, i) => {
+      const w0 = 2.0 + i * .55, fi = ease(seg(t, w0, w0 + .45));
+      if (fi < 1) done = false;
+      setWheel(w, bitAt(A4, i) + PLAN4.amt[i] * fi);
+      glow(this.pins[i], PLAN4.cout[i] && t > w0 + .2 && t < w0 + .75 ? 1 : 0);
+    });
+    setDrive(this.d, ease(seg(t, 1.8, 4.3)), this.ws[0]);
+    readout(done ? `  0101   (5)\n+ 0011   (3)\n= ${H_('1000   (8)')}` : `  0101   (5)\n+ 0011   (3)\n= ${D_('…')}`);
+  }
+});
+
+/* 5 */
+const COMBOS = [[0, 0], [0, 1], [1, 0], [1, 1]];
+function comboAt(T){ const k = clamp(Math.floor((T - .4) / 2.1), -1, 3); return { k, u: k < 0 ? 9 : T - .4 - k * 2.1 }; }
+SCENES.push({
+  title: 'Making a decision',
+  text: 'A pin falls through two sliding bars, A and B, only when both of their slots sit under it. That is AND, the same rule as the carry in step 4. Swap the slots for bumps under a paddle and either bar can lift it, which is OR. Konrad Zuse’s Z1 (1938) did its logic with sliding plates like these.',
+  dur: 18, cam: [[3.0, 3.1, 7.2], [.15, .95, 0]],
+  build(g){
+    g.add(board(6.4, 2.4));
+    const A = this.andG = new THREE.Group(); g.add(A);
+    const slotBar = (y) => { const b = new THREE.Group(); const half = (5.4 - .34) / 2; b.add(box(half, .2, .3, MAT.brass, -(.17 + half / 2), 0, 0)); b.add(box(half, .2, .3, MAT.brass, .17 + half / 2, 0, 0)); b.position.y = y; return b; };
+    this.barA = slotBar(1.25); this.barB = slotBar(.85); A.add(this.barA, this.barB);
+    [-2.95, 2.95].forEach(x => A.add(box(.26, 1.5, .5, MAT.woodDark, x, .75, 0)));
+    A.add(box(.26, 1.55, .26, MAT.woodDark, 0, .775, -.6)); A.add(box(.12, .08, .6, MAT.woodDark, 0, 1.5, -.3));
+    const ring = mk(new THREE.TorusGeometry(.13, .03, 12, 32), MAT.brass, 0, 1.5, 0); ring.rotation.x = PI / 2; A.add(ring);
+    this.pinM = glowing(MAT.brass);
+    this.pin = new THREE.Group(); this.pin.add(rodY(1.1, .085, this.pinM, 0, .55, 0)); this.pin.add(mk(new THREE.SphereGeometry(.14, 24, 16), this.pinM, 0, 1.12, 0)); A.add(this.pin);
+    this.outM = glowing(MAT.brass); A.add(mk(new THREE.CylinderGeometry(.22, .22, .1, 32), this.outM, 0, .45, 0)); A.add(box(.5, .4, .5, MAT.woodDark, 0, .2, 0));
+    const O = this.orG = new THREE.Group(); g.add(O);
+    const bumpBar = (z) => { const b = new THREE.Group(); b.add(box(5.4, .2, .26, MAT.brass, 0, 0, 0)); b.add(box(.32, .15, .24, MAT.brass, 0, .175, 0)); b.position.set(0, .85, z); return b; };
+    this.orA = bumpBar(.2); this.orB = bumpBar(-.2); O.add(this.orA, this.orB);
+    [-2.95, 2.95].forEach(x => O.add(box(.26, 1.1, .8, MAT.woodDark, x, .55, 0)));
+    this.padM = glowing(MAT.brass);
+    this.paddle = new THREE.Group(); this.paddle.add(box(.62, .06, .8, MAT.steel, 0, .03, 0)); this.paddle.add(rodY(.7, .05, MAT.steel, 0, .4, 0)); this.paddle.add(mk(new THREE.SphereGeometry(.13, 24, 16), this.padM, 0, .8, 0)); O.add(this.paddle);
+    O.add(box(.1, 1.9, .1, MAT.woodDark, 0, .95, -.65)); O.add(box(.1, .06, .6, MAT.woodDark, 0, 1.75, -.38));
+    lab(this, 'A', [-2.6, 1.25, .25], { when: t => t < 8.5 }); lab(this, 'B', [-2.6, .85, .25], { when: t => t < 8.5 });
+    lab(this, 'pin', [.45, 2.1, 0], { when: t => t < 8.5 });
+    lab(this, 'A', [-2.6, .85, .5], { when: t => t >= 9.2 }); lab(this, 'B', [-2.6, .85, -.5], { when: t => t >= 9.2 });
+    lab(this, 'paddle', [.6, 1.25, .4], { when: t => t >= 9.2 });
+  },
+  update(t){
+    const isOr = t >= 8.8, T = isOr ? t - 8.8 : t;
+    // the AND rig sinks into the bench, the OR rig rises out of it
+    const sink = ease(seg(t, 8.3, 8.8)), rise = ease(seg(t, 8.8, 9.4));
+    this.andG.visible = !isOr; this.orG.visible = isOr;
+    this.andG.position.y = -2.2 * sink; this.orG.position.y = -2.2 * (1 - rise);
+    const { k, u } = comboAt(isOr ? T - .4 : T);
+    const cur = k < 0 ? [0, 0] : COMBOS[k], prev = k <= 0 ? [0, 0] : COMBOS[k - 1];
+    const slide = k < 0 ? 1 : ease(seg(u, .25, .6));
+    const xa = lerp(prev[0] ? 0 : .6, cur[0] ? 0 : .6, slide), xb = lerp(prev[1] ? 0 : .6, cur[1] ? 0 : .6, slide);
+    const rest = ([a, b]) => !a ? 1.35 : !b ? .95 : .5;
+    if (!isOr){
+      this.barA.position.x = xa; this.barB.position.x = xb;
+      const pr = rest(prev), nr = rest(cur);
+      this.pin.position.y = k < 0 ? 1.35 : u < .25 ? lerp(pr, 1.35, ease(seg(u, 0, .25))) : u < .6 ? 1.35 : lerp(1.35, nr, ease(seg(u, .6, .85)));
+      const out = cur[0] & cur[1] && u > .85 ? 1 : 0;
+      glow(this.pinM, out); glow(this.outM, out);
+    } else {
+      this.orA.position.x = xa; this.orB.position.x = xb;
+      const lift = Math.max(...[xa, xb].map(x => .15 * clamp(1 - Math.abs(x) / .4)));
+      this.paddle.position.y = .95 + lift;
+      glow(this.padM, lift > .12 ? 1 : 0);
+    }
+    const name = isOr ? 'OR ' : 'AND';
+    const rows = COMBOS.map(([a, b], i) => {
+      if (i > k || (i === k && u < .85)) return D_(`${a}   ${b}    ·`);
+      const o = isOr ? a | b : a & b, s = `${a}   ${b}    ${o}`;
+      return i === k ? H_(s) : s;
+    });
+    readout(`${name}\nA   B   out\n${rows.join('\n')}`);
+  }
+});
+
+/* 6 */
+SCENES.push({
+  title: 'Remembering',
+  text: 'A lever with a spring catch stays wherever it was last pushed. A tap from set rocks it past the catch to 1, and it stays at 1 after the rod pulls back. A tap from reset returns it to 0. One lever holds one bit. A row of them is a register.',
+  dur: 9.5, cam: [[2.1, 2.6, 6.0], [.1, 1.2, 0]],
+  build(g){
+    g.add(board(4.2, 2.0));
+    g.add(box(.5, .9, .5, MAT.woodDark, 0, .45, 0));
+    this.lm = glowing(MAT.brass);
+    this.lever = new THREE.Group(); this.lever.position.set(0, .95, .1);
+    this.lever.add(box(.13, 1.3, .13, this.lm, 0, .65, 0)); this.lever.add(mk(new THREE.SphereGeometry(.15, 24, 16), this.lm, 0, 1.33, 0));
+    this.lever.add(rodZ(.2, .1, MAT.steel, 0, 0, 0));
+    // cam on the lever that rocks over the spring plunger
+    const cam = new THREE.Group(); cam.position.set(0, -.06, .28);
+    const cg = new THREE.CylinderGeometry(.12, .12, .1, 3); cg.rotateX(PI / 2); cg.rotateZ(PI / 2);
+    cam.add(mk(cg, MAT.brass)); this.lever.add(cam);
+    g.add(this.lever);
+    const sp = new THREE.Group(); for (let i = 0; i < 6; i++){ const tor = mk(new THREE.TorusGeometry(.07, .015, 8, 20), MAT.steel, 0, .5 + i * .045, .38); tor.rotation.x = PI / 2; sp.add(tor); } g.add(sp);
+    g.add(rodY(.1, .03, MAT.steel, 0, .8, .38));
+    this.setRod = rodX(1.3, .05, MAT.steel, 0, 2.18, .1); g.add(this.setRod);
+    this.resRod = rodX(1.3, .05, MAT.steel, 0, 2.18, .1); g.add(this.resRod);
+    [-1.85, 1.85].forEach(x => g.add(box(.26, 2.3, .4, MAT.woodDark, x, 1.15, .1)));
+    lab(this, 'set', [-1.5, 2.55, .1], { hot: t => t >= 1.5 && t < 2.1 }); lab(this, 'reset', [1.5, 2.55, .1], { hot: t => t >= 5.5 && t < 6.1 });
+    lab(this, '0', [-.75, .25, .6]); lab(this, '1', [.75, .25, .6]);
+  },
+  update(t){
+    const L = 1.33, TOP = Math.sin(.4) * L;           // lever top x at rest: ±TOP
+    const tipS = -.85 + 1.2 * Math.sin(PI * seg(t, 1.5, 2.1));
+    const tipR = .85 - 1.2 * Math.sin(PI * seg(t, 5.5, 6.1));
+    let x;
+    if (t < 1.5) x = -TOP;
+    else if (t < 1.62) x = Math.max(-TOP, tipS + .15);
+    else if (t < 5.5) x = lerp(.005, TOP, ease(seg(t, 1.62, 1.72)));
+    else if (t < 5.62) x = Math.min(TOP, tipR - .15);
+    else x = lerp(-.005, -TOP, ease(seg(t, 5.62, 5.72)));
+    this.lever.rotation.z = -Math.asin(clamp(x / L, -1, 1));
+    const s = x > 0 ? 1 : 0;
+    glow(this.lm, s ? .7 : 0);
+    this.setRod.position.x = Math.min(tipS, x - .15) - .65;
+    this.resRod.position.x = Math.max(tipR, x + .15) + .65;
+    const msg = t < 1.5 ? 'holding 0' : t < 2.1 ? 'set pushes' : t < 5.5 ? 'rod gone, still holding 1' : t < 6.1 ? 'reset pushes' : 'holding 0';
+    readout(`stored  ${s ? H_('1') : '0'}\n${D_(msg)}`);
+  }
+});
+
+/* 7 */
+const TR7 = [...XS4, -1.6];
+const PROG = [{ name: 'CLEAR', pegs: [4] }, { name: 'ADD 5', pegs: [0, 2], add: 5 }, { name: 'ADD 3', pegs: [0, 1], add: 3 }, { name: 'ADD 6', pegs: [1, 2], add: 6 }];
+const PLAN7 = (() => { let v = 6; const steps = [0, 1, 2, 3].map(i => bitAt(v, i)); const out = [];
+  for (const p of PROG){
+    const base = steps.slice(), amt = [], vals = { before: v };
+    if (!p.add){ for (let i = 0; i < 4; i++) amt.push(bitAt(v, i)); v = 0; }
+    else { let c = 0; for (let i = 0; i < 4; i++){ const a = bitAt(v, i), b = bitAt(p.add, i); amt.push(b + c); c = a + b + c >= 2 ? 1 : 0; } v = v + p.add; }
+    amt.forEach((a, i) => steps[i] += a); vals.after = v; out.push({ base, amt, ...vals });
+  } return out; })();
+const D7 = 3.4;
+SCENES.push({
+  title: 'Running a program',
+  text: 'Pegs on a drum hold the program, as in a music box. Each row of pegs is one instruction. A peg lifts the follower above it, and a lifted follower steps its wheel, while the far-left track pushes the clear bar instead. Each quarter turn of the crank fetches a row, decodes it, adds it in and leaves the result. That cycle is a processor, and the crank is its clock.',
+  dur: 15, cam: [[3.9, 3.6, 7.7], [-.6, 1.35, 0]],
+  build(g){
+    g.add(board(5.8, 2.8));
+    g.add(post(-2.1, 2.5)); g.add(post(2.1, 2.5));
+    g.add(axle(-2.3, 2.7, .95)); g.add(axle(-2.3, 2.3, 2.5));
+    const drumGeo = new THREE.CylinderGeometry(.55, .55, 3.6, 64); drumGeo.rotateZ(PI / 2);
+    this.drum = mk(drumGeo, MAT.woodDark, 0, .95, 0); g.add(this.drum);
+    const pegGeo = new THREE.CylinderGeometry(.07, .07, .2, 16);
+    PROG.forEach((p, k) => { const th = PI / 2 + k * PI / 2; p.pegs.forEach(j => { const m = mk(pegGeo, MAT.brass, TR7[j], (.55 + .07) * Math.sin(th), (.55 + .07) * Math.cos(th)); m.rotation.x = PI / 2 - th; this.drum.add(m); }); });
+    Object.assign(this, binaryRow(g, 2.5, .38, .42));
+    this.fol = TR7.map(x => { const m = glowing(MAT.steel); const r = rodY(.5, .045, m, x, 1.77, 0); g.add(r); return { r, m }; });
+    g.add(box(3.6, .06, .3, MAT.woodDark, -.25, 1.97, -.25));
+    this.clrM = glowing(MAT.brass); g.add(box(3.0, .08, .08, this.clrM, -.1, 2.5, -.48)); this.clrL = box(.08, .46, .5, this.clrM, -1.6, 2.27, -.24); g.add(this.clrL);
+    this.cr = crank(); this.cr.position.set(2.6, .95, 0); g.add(this.cr);
+    ['1', '2', '4', '8'].forEach((s, i) => lab(this, s, [XS4[i], 3.15, 0]));
+    lab(this, 'clear', [-1.6, 1.55, .6]);
+    lab(this, 'drum', [-2.3, .95, .9]); lab(this, 'followers', [2.2, 1.85, .4]);
+  },
+  update(t){
+    const k = clamp(Math.floor(t / D7), 0, 3), lt = Math.min(t - k * D7, t >= 4 * D7 ? 9 : 99), end = t >= 4 * D7;
+    const alpha = ((end ? 3 : k - 1) + (end ? 0 : ease(seg(lt, 0, .9)))) * PI / 2;
+    this.drum.rotation.x = alpha; this.cr.rotation.x = alpha;
+    const stage = end ? -1 : lt < .9 ? 0 : lt < 1.5 ? 1 : lt < 2.7 ? 2 : 3;
+    // followers
+    TR7.forEach((x, j) => {
+      let lift = 0;
+      PROG.forEach((p, q) => { if (!p.pegs.includes(j)) return; let d = ((PI / 2 + q * PI / 2 - alpha) - PI / 2) % TAU; if (d > PI) d -= TAU; if (d < -PI) d += TAU; lift = Math.max(lift, clamp(1 - Math.abs(d) / .45)); });
+      this.fol[j].r.position.y = 1.77 + .15 * ease(lift); if (j === 4) this.clrL.position.y = 2.27 + .15 * ease(lift); glow(this.fol[j].m, lift > .7 ? 1 : 0);
+    });
+    const P = PLAN7[k];
+    this.ws.forEach((w, i) => {
+      const w0 = 1.5 + i * .25, fi = end ? 1 : ease(seg(lt, w0, w0 + .35));
+      setWheel(w, P.base[i] + P.amt[i] * fi);
+      glow(this.pins[i], !end && PROG[k].add && P.amt[i] === 2 || (!end && PROG[k].add && i < 3 && P.amt[i + 1] > bitAt(PROG[k].add, i + 1)) ? (lt > w0 + .1 && lt < w0 + .5 ? 1 : 0) : 0);
+    });
+    glow(this.clrM, k === 0 && stage >= 1 && stage <= 2 ? 1 : 0);
+    const val = end ? PLAN7[3].after : stage === 3 ? P.after : P.before;
+    const prog = PROG.map((p, q) => { const s = `${q}  ${p.name.padEnd(6)}`; return q === k && !end ? H_('▸ ' + s) : '  ' + s; }).join('\n');
+    const stages = ['fetch', 'decode', 'execute', 'write'].map((s, q) => q === stage ? H_(s) : D_(s)).join(' ');
+    readout(`${prog}\n\n${stages}\nwheels  ${bitsOf(val)} = ${H_(val)}`);
+  }
+});
+
+/* 8 */
+function drumFace(){
+  return canvasTex(256, 256, (x, w) => {
+    x.fillStyle = '#16120e'; x.fillRect(0, 0, w, w);
+    x.fillStyle = '#e9dfc6'; x.beginPath(); x.arc(128, 128, 126, 0, TAU); x.fill();
+    x.fillStyle = '#2a2018'; x.beginPath(); x.arc(128, 128, 64, 0, TAU); x.fill();
+    x.fillStyle = '#b98f45'; x.beginPath(); x.arc(128, 128, 22, 0, TAU); x.fill();
+    x.fillStyle = '#2a1f15'; x.font = `600 22px ${MONO}`; x.textAlign = 'center'; x.textBaseline = 'middle';
+    for (let i = 0; i < 26; i++){ const a = i / 26 * TAU - PI / 2; x.save(); x.translate(128 + Math.cos(a) * 100, 128 + Math.sin(a) * 100); x.rotate(a + PI / 2); x.fillText(String.fromCharCode(65 + i), 0, 0); x.restore(); }
+  });
+}
+SCENES.push({
+  title: 'Many machines at once', free: true,
+  text: 'The Bombe that Alan Turing designed to break Enigma, with improvements by Gordon Welchman, carried 108 drums. They made up 36 copies of Enigma\u2019s rotors, all turning in lockstep, each testing the same guess against a different pair of letters. Now picture the drum from step 7 driving many rows of wheels at once, each fed different numbers. That is the idea behind a GPU.',
+  dur: 12, cam: [[1.4, 2.3, 9.0], [0, 1.65, 0]],
+  build(g){
+    g.add(board(6.2, 1.8));
+    g.add(box(5.6, 3.75, .9, MAT.woodDark, 0, 1.875, -.45));
+    const face = new THREE.MeshStandardMaterial({ map: drumFace(), roughness: .45 });
+    const geo = new THREE.CylinderGeometry(.19, .19, .14, 48); geo.rotateX(PI / 2);
+    this.drums = [];
+    for (let b = 0; b < 3; b++){
+      g.add(box(5.4, .05, .06, MAT.brass, 0, 3.52 - b * 1.17, .04));
+      for (let k = 0; k < 3; k++) for (let c = 0; c < 12; c++){
+        const m = mk(geo, [MAT.dark, face, MAT.dark], -2.42 + c * .44, 3.25 - b * 1.17 - k * .37, .07);
+        m.userData = { k, off: (c * 7 + b * 11 + k * 5) % 26 }; g.add(m); this.drums.push(m);
+      }
+    }
+    g.add(box(5.4, .05, .06, MAT.brass, 0, .1, .04));
+  },
+  update(t){
+    const s0 = t / .11, step = TAU / 26;
+    const sm = x => Math.floor(x) + ease(seg(x % 1, 0, .5));
+    this.drums.forEach(m => { const { k, off } = m.userData; const st = k === 0 ? sm(s0) : k === 1 ? sm(s0 / 26) : sm(s0 / 676); m.rotation.z = -(off + st) * step; });
+    readout(t < 6 ? `108 drums\n36 copies of the Enigma rotors\n${H_('all turning together')}` : `one machine, one job  ${D_('≈ CPU core')}\nmany, in lockstep     ${H_('≈ GPU')}\n `);
+  }
+});
+
+/* 9 */
+const MA = [[2, 0, 1, 3], [1, 2, 0, 1], [0, 1, 3, 2], [3, 1, 1, 0]];
+const MB = [[1, 0, 2, 1], [3, 1, 0, 2], [2, 2, 1, 0], [0, 1, 3, 1]];
+const MC = MA.map(r => MB[0].map((_, j) => r.reduce((s, v, q) => s + v * MB[q][j], 0)));
+const SEQ9 = [[0, 0, .6], [0, 1, 1.9], [0, 2, 3.2]];
+const startOf9 = (i, j) => { const s = SEQ9.find(([a, b]) => a === i && b === j); return s ? [s[2], 1.1] : [4.8, 1.4]; };
+SCENES.push({
+  title: 'Why AI runs on GPUs',
+  text: 'A neural network spends most of its time multiplying grids of numbers. Each answer is one row times one column, which means multiplying pairs and adding them up. No answer needs another one first, so each can get its own small unit. Working one cell at a time takes sixteen rounds here. Sixteen units side by side take one.',
+  dur: 9, cam: [[.6, 2.4, 6.0], [0, .25, -.1]],
+  build(g){
+    g.add(board(4.4, 4.0));
+    const DIG16 = Array.from({ length: 16 }, (_, i) => String(i));
+    this.units = [];
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++){
+      const x = -1.5 + j * 1.0, z = -1.35 + i * .95, u = new THREE.Group(); u.position.set(x, 0, z);
+      const pm = glowing(MAT.dark); u.add(box(.82, .04, .7, pm, 0, .02, 0));
+      u.add(box(.12, .55, .3, MAT.woodDark, -.3, .3, 0)); u.add(box(.12, .55, .3, MAT.woodDark, .3, .3, 0));
+      const w = wheel(DIG16, .25, .36); w.position.set(0, .5, 0); u.add(w);
+      g.add(u);
+      const unit = { w, pm, i, j }; this.units.push(unit);
+      lab(this, '', [x, 1.02, z], { text: () => String(MC[i][j]), when: t => { const [s, d] = startOf9(i, j); return t > s + d; } });
+    }
+  },
+  update(t){
+    let done = 0;
+    for (const u of this.units){
+      const [s, d] = startOf9(u.i, u.j), f = seg(t, s, d + s);
+      setWheel(u.w, (MC[u.i][u.j] + 32) * ease(f));
+      glow(u.pm, f > 0 && f < 1 ? 1 : f >= 1 ? .35 : 0);
+      if (f >= 1) done++;
+    }
+    readout(t < 4.8 ? `each cell = row × column\none cell at a time\ncells finished  ${H_(done)} of 16` : `each cell = row × column\n${H_('all units at once')}\ncells finished  ${H_(done)} of 16`);
+  }
+});
+
+/* 10 */
+SCENES.push({
+  title: 'From levers to transistors', free: true,
+  text: 'Cranks are slow. Let an electromagnet flip the lever and you have a relay, the switch inside early electric computers such as Zuse\u2019s Z3 of 1941. Then take away the moving parts. A transistor is a switch made of silicon and flipped by a voltage. Each one is thousands of times smaller than the dot on this i, and it can switch billions of times a second.',
+  dur: 12, cam: [[2.0, 2.3, 3.6], [.15, .75, 0]],
+  build(g){
+    this.relay = new THREE.Group(); g.add(this.relay);
+    const R = this.relay;
+    R.add(board(2.8, 1.6));
+    R.add(box(.36, .5, .36, MAT.woodDark, -.15, .25, 0));
+    this.lm = glowing(MAT.brass);
+    this.lever = new THREE.Group(); this.lever.position.set(-.15, .52, 0);
+    this.lever.add(box(.11, 1.0, .11, this.lm, 0, .5, 0)); this.lever.add(mk(new THREE.SphereGeometry(.11, 20, 14), this.lm, 0, 1.02, 0)); R.add(this.lever);
+    this.cm = glowing(MAT.copper);
+    const coil = new THREE.Group(); coil.position.set(.58, 1.25, 0);
+    const cg = new THREE.CylinderGeometry(.22, .22, .5, 32); cg.rotateZ(PI / 2); coil.add(mk(cg, this.cm));
+    for (let i = 0; i < 9; i++){ const tor = mk(new THREE.TorusGeometry(.225, .018, 8, 32), this.cm, -.22 + i * .055, 0, 0); tor.rotation.y = PI / 2; coil.add(tor); }
+    coil.add(rodX(.62, .1, MAT.iron, -.05, 0, 0));
+    R.add(coil); R.add(box(.3, 1.0, .3, MAT.woodDark, .66, .5, 0));
+    this.die = new THREE.Group(); g.add(this.die);
+    const dieTex = canvasTex(512, 512, (x, w) => { x.fillStyle = '#2b3646'; x.fillRect(0, 0, w, w); x.strokeStyle = 'rgba(160,190,220,.18)'; x.lineWidth = 1; for (let i = 0; i <= w; i += 16){ x.beginPath(); x.moveTo(i, 0); x.lineTo(i, w); x.stroke(); x.beginPath(); x.moveTo(0, i); x.lineTo(w, i); x.stroke(); } });
+    this.die.add(mk(new THREE.BoxGeometry(2.4, .1, 2.4), new THREE.MeshStandardMaterial({ map: dieTex, metalness: .7, roughness: .25 }), 0, .05, 0));
+    const n = 22; this.cells = new THREE.InstancedMesh(new THREE.BoxGeometry(.075, .03, .075), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .4 }), n * n);
+    const mtx = new THREE.Matrix4(); let q = 0;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++){ mtx.makeTranslation(-1.05 + j * .1, .115, -1.05 + i * .1); this.cells.setMatrixAt(q, mtx); this.cells.setColorAt(q, new THREE.Color(0x2a3442)); q++; }
+    this.die.add(this.cells); this.cn = n * n;
+    this.cA = new THREE.Color(0xffb547); this.cD = new THREE.Color(0x323e4e);
+    lab(this, 'coil', [.6, 1.65, 0], { when: t => t < 4.4, hot: t => this.on });
+    lab(this, 'lever', [-.65, 1.3, 0], { when: t => t < 4.4 });
+    lab(this, 'each square: one switch', [0, .45, 1.25], { when: t => t > 6.0 });
+  },
+  update(t){
+    this.on = (t > .8 && t < 1.9) || (t > 2.6 && t < 3.7) ? 1 : 0;
+    const pull = this.on ? ease(seg(((t > 2.6 ? t - 2.6 : t - .8)), 0, .12)) : 0;
+    this.lever.rotation.z = lerp(.3, -.32, pull);
+    glow(this.lm, this.on ? .6 : 0); glow(this.cm, this.on ? .55 : 0);
+    const shrink = 1 - ease(seg(t, 4.4, 5.4));
+    fadeIn(this.relay, shrink);
+    this.relay.position.set(.15 * (1 - shrink), .7 * (1 - shrink), 0);
+    const grow = ease(seg(t, 4.9, 5.9));
+    fadeIn(this.die, grow); this.die.position.y = -.3 * (1 - grow);
+    if (grow > 0){
+      const n = 22, ph = t * 5;
+      for (let q = 0; q < this.cn; q++){ const i = Math.floor(q / n), j = q % n; const v = Math.sin(j * .55 - ph) + Math.sin(i * .4 + ph * .7) + ((i * 7 + j * 13 + Math.floor(t * 4)) % 9 === 0 ? 1.5 : 0); this.cells.setColorAt(q, v > .9 ? this.cA : this.cD); }
+      this.cells.instanceColor.needsUpdate = true;
+    }
+    readout(t < 4.4 ? `relay\n${D_('a magnet flips the lever')}\n${D_('tens of clicks a second')}` : t < 5.6 ? `${D_('shrinking…')}\n \n ` : `transistors\n${D_('no moving parts')}\n${H_('billions of flips a second')}`);
+  }
+});
+
+/* 11 */
+const FIELDS = (() => { const R = 1.5, fw = .26, fh = .33, out = [], nx = 13, ny = 11;
+  for (let j = 0; j < ny; j++){ const row = [];
+    for (let i = 0; i < nx; i++){ const x = (i - nx / 2 + .5) * fw, z = (j - ny / 2 + .5) * fh; if (Math.hypot(x, z) < R - .17) row.push({ x, z }); }
+    if (j % 2) row.reverse(); out.push(...row); }
+  return out; })();
+SCENES.push({
+  title: 'Printing chips with light',
+  text: 'Transistors are printed onto thin silicon wafers. A scanner projects the pattern from a plate called a reticle onto the wafer at a quarter of its size, then moves the wafer and repeats, one rectangle at a time. Each chip cut from the wafer is called a die. No ordinary die can be bigger than one exposure, about 26 × 33 mm. That is the reticle limit.',
+  dur: 10, cam: [[3.5, 3.7, 5.8], [0, 1.5, 0]],
+  build(g){
+    g.add(box(4.2, .3, 3.6, MAT.iron, 0, .15, 0));
+    this.wafer = new THREE.Group(); g.add(this.wafer);
+    this.wafer.add(mk(new THREE.CylinderGeometry(1.5, 1.5, .03, 96), MAT.silicon, 0, .315, 0));
+    const pat = canvasTex(64, 80, (x, w, h) => { x.fillStyle = '#c98a3a'; x.fillRect(0, 0, w, h); x.fillStyle = 'rgba(255,230,180,.6)'; for (let i = 6; i < h - 4; i += 7) x.fillRect(5, i, w - 10, 2); });
+    this.fields = new THREE.InstancedMesh(new THREE.BoxGeometry(.25, .008, .32), new THREE.MeshStandardMaterial({ map: pat, roughness: .35, metalness: .4, emissive: 0x7a4410, emissiveIntensity: .25 }), FIELDS.length);
+    this.mtx = new THREE.Matrix4(); this.hide = new THREE.Matrix4().makeScale(0, 0, 0);
+    FIELDS.forEach((f, k) => this.fields.setMatrixAt(k, this.hide));
+    this.wafer.add(this.fields);
+    g.add(rodY(1.0, .3, MAT.iron, 0, 2.55, 0)); g.add(rodY(.1, .34, MAT.brass, 0, 2.03, 0));
+    g.add(box(1.04, .03, 1.32, new THREE.MeshStandardMaterial({ color: 0xc9d6e2, metalness: .2, roughness: .05, transparent: true, opacity: .7 }), 0, 3.15, 0));
+    g.add(box(1.2, .35, 1.5, MAT.iron, 0, 3.5, 0));
+    g.add(box(.2, 3.4, .2, MAT.iron, -1.85, 1.9, -1.4)); g.add(box(1.9, .12, .12, MAT.iron, -.95, 3.5, -1.4)); g.add(box(.12, .12, 1.4, MAT.iron, -.03, 3.5, -.7));
+    const bg = new THREE.CylinderGeometry(.24, .1, 1.66, 4, 1, true); bg.rotateY(PI / 4);
+    this.beamM = new THREE.MeshBasicMaterial({ color: 0xffb547, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    g.add(new THREE.Mesh(bg, this.beamM)); g.children[g.children.length - 1].position.y = 1.15;
+    lab(this, 'reticle', [.75, 3.15, 0]); lab(this, 'lens', [.6, 2.4, 0]); lab(this, 'wafer', [-1.2, .5, 1.2], { obj: null });
+  },
+  update(t){
+    const per = .085, t0 = .6, k = clamp(Math.floor((t - t0) / per), -1, FIELDS.length - 1);
+    const active = t > t0 && (t - t0) / per < FIELDS.length;
+    const f = active ? ((t - t0) / per) % 1 : 1;
+    const cur = FIELDS[Math.max(0, k)], prev = FIELDS[Math.max(0, k - 1)];
+    const m = ease(seg(f, 0, .45));
+    const px = k < 0 ? FIELDS[0].x : lerp(prev.x, cur.x, k ? m : 1), pz = k < 0 ? FIELDS[0].z : lerp(prev.z, cur.z, k ? m : 1);
+    this.wafer.position.set(-px, 0, -pz);
+    const flash = active && f > .5 ? Math.sin(PI * seg(f, .5, 1)) : 0;
+    this.beamM.opacity = .1 + .55 * flash;
+    const shown = active ? (f > .75 ? k + 1 : k) : (t > t0 ? FIELDS.length : 0);
+    for (let q = 0; q < FIELDS.length; q++){
+      if (q < shown){ this.mtx.makeTranslation(FIELDS[q].x, .335, FIELDS[q].z); this.fields.setMatrixAt(q, this.mtx); } else this.fields.setMatrixAt(q, this.hide);
+    }
+    this.fields.instanceMatrix.needsUpdate = true;
+    readout(`exposures  ${H_(Math.max(0, shown))} of ${FIELDS.length}\n${D_('each one 26 × 33 mm, to scale')}\n${D_('wafer: 300 mm across')}`);
+  }
+});
+
+/* 12 */
+const DEFECTS = (() => { const r = rng(42), a = []; for (let i = 0; i < 36; i++){ const ang = r() * TAU, rad = 144 * Math.sqrt(r()); a.push([Math.cos(ang) * rad, Math.sin(ang) * rad]); } return a; })();
+function dieGrid(wmm, hmm){ const out = [], lim = 148; for (let y = -Math.ceil(150 / hmm) * hmm; y < 150; y += hmm) for (let x = -Math.ceil(150 / wmm) * wmm; x < 150; x += wmm){ if ([[x, y], [x + wmm, y], [x, y + hmm], [x + wmm, y + hmm]].every(([a, b]) => Math.hypot(a, b) < lim)) out.push({ x, y, w: wmm, h: hmm }); } return out; }
+SCENES.push({
+  title: 'Why bigger is riskier',
+  text: 'Every wafer picks up a few random flaws, and a flaw usually spoils the die it lands on. The same flaws fall on both wafers here. Small dies lose about one in ten. Dies at the reticle limit lose about four in ten. Big GPUs soften this by switching off damaged sections, but the loss is still why giant chips cost so much.',
+  dur: 8, cam: [[0, 6.2, 4.4], [0, 0, .35]],
+  build(g){
+    g.add(box(6.6, .2, 3.6, MAT.iron, 0, -.1, 0));
+    const S = 1.35 / 150;
+    this.sets = [[-1.6, dieGrid(13, 16.5), 'small dies'], [1.6, dieGrid(26, 33), 'reticle-size dies']].map(([cx, dies, name]) => {
+      g.add(mk(new THREE.CylinderGeometry(1.36, 1.36, .03, 96), MAT.silicon, cx, .015, 0));
+      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .35, metalness: .3 }), dies.length);
+      const mtx = new THREE.Matrix4();
+      dies.forEach((d, q) => { mtx.compose(new THREE.Vector3(cx + (d.x + d.w / 2) * S, .04, (d.y + d.h / 2) * S), new THREE.Quaternion(), new THREE.Vector3(d.w * S - .012, .012, d.h * S - .012)); im.setMatrixAt(q, mtx); });
+      g.add(im);
+      lab(this, name, [cx, .1, -1.6]);
+      return { cx, dies, im, S };
+    });
+    this.good = new THREE.Color(0xc9923f); this.bad = new THREE.Color(0x4a1d1a);
+    this.dots = DEFECTS.map(() => { const m = mk(new THREE.SphereGeometry(.035, 12, 8), new THREE.MeshStandardMaterial({ color: 0xff6a5c, emissive: 0xff3b2e, emissiveIntensity: 1.2 })); g.add(m); return m; });
+    this.dots2 = DEFECTS.map(() => { const m = this.dots[0].clone(); g.add(m); return m; });
+  },
+  update(t){
+    const T = k => .8 + k * .11;
+    const landed = DEFECTS.filter((_, k) => t > T(k) + .25).length;
+    const lines = [];
+    this.sets.forEach(({ cx, dies, im, S }, w) => {
+      let good = 0;
+      dies.forEach((d, q) => {
+        const hit = DEFECTS.slice(0, landed).some(([x, y]) => x >= d.x && x < d.x + d.w && y >= d.y && y < d.y + d.h);
+        if (!hit) good++; im.setColorAt(q, hit ? this.bad : this.good);
+      });
+      im.instanceColor.needsUpdate = true;
+      const dots = w ? this.dots2 : this.dots;
+      DEFECTS.forEach(([x, y], k) => { const f = seg(t, T(k), T(k) + .25); dots[k].visible = f > 0; dots[k].position.set(cx + x * S * 150 / 144 * 144 / 150, .06 + 1.2 * (1 - f * f), y * S); });
+      lines.push(`${w ? 'reticle-size' : 'small       '}  ${String(good).padStart(3)} of ${dies.length} good  ${H_(Math.round(100 * good / dies.length) + '%')}`);
+    });
+    readout(`flaws landed  ${landed} of ${DEFECTS.length}\n${lines.join('\n')}`);
+  }
+});
+
+/* 13 */
+SCENES.push({
+  title: 'Blackwell', free: true,
+  text: 'Nvidia wanted more transistors than one exposure can print, so Blackwell uses two dies, each as large as the reticle allows. A link called NV-HBI joins them at 10 terabytes per second, fast enough that software sees one GPU with 208 billion transistors. Each is a switch like the relay lever in step 10, with no moving parts.',
+  dur: 14, cam: [[0, 5.2, 5.0], [0, 0, .1]],
+  build(g){
+    this.pkg = new THREE.Group(); g.add(this.pkg);
+    const P = this.pkg;
+    P.add(box(4.8, .12, 3.1, new THREE.MeshStandardMaterial({ color: 0x23282c, roughness: .6, metalness: .2 }), 0, .06, 0));
+    const dieTex = canvasTex(256, 320, (x, w, h) => { x.fillStyle = '#2f3b4c'; x.fillRect(0, 0, w, h); const r = rng(5); for (let i = 0; i < 260; i++){ x.fillStyle = `rgba(${150 + r() * 80},${170 + r() * 60},${200 + r() * 50},${.05 + r() * .12})`; x.fillRect(Math.floor(r() * 16) * 16, Math.floor(r() * 20) * 16, 15, 15); } x.strokeStyle = 'rgba(200,220,240,.12)'; for (let i = 0; i <= w; i += 16){ x.beginPath(); x.moveTo(i, 0); x.lineTo(i, h); x.stroke(); } for (let i = 0; i <= h; i += 16){ x.beginPath(); x.moveTo(0, i); x.lineTo(w, i); x.stroke(); } });
+    const dm = new THREE.MeshStandardMaterial({ map: dieTex, metalness: .75, roughness: .22 });
+    this.d1 = box(1.4, .07, 1.78, dm, -.73, .155, 0); this.d2 = box(1.4, .07, 1.78, dm, .73, .155, 0); P.add(this.d1, this.d2);
+    const hm = new THREE.MeshStandardMaterial({ color: 0x40464e, metalness: .6, roughness: .35 });
+    [-2.0, 2.0].forEach(x => [-.72, -.24, .24, .72].forEach(z => P.add(box(.5, .2, .4, hm, x, .22, z))));
+    this.parts = []; const r = rng(3);
+    const pm = new THREE.MeshBasicMaterial({ color: 0xffc56a });
+    for (let i = 0; i < 46; i++){ const m = new THREE.Mesh(new THREE.SphereGeometry(.022, 8, 6), pm); m.userData = { z: -.85 + r() * 1.7, ph: r(), dir: i % 2 ? 1 : -1, sp: .6 + r() * .6 }; P.add(m); this.parts.push(m); }
+    const pts = [[-1.5, -.97], [1.5, -.97], [1.5, .97], [-1.5, .97]].map(([x, z]) => new THREE.Vector3(x, .2, z));
+    this.outlineM = new THREE.LineBasicMaterial({ color: 0xffb547, transparent: true, opacity: 0 });
+    P.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), this.outlineM));
+    // finale: the lever from step 6
+    this.fin = new THREE.Group(); g.add(this.fin);
+    this.fin.add(board(1.6, 1.0)); this.fin.add(box(.3, .5, .3, MAT.woodDark, 0, .25, 0));
+    this.flm = glowing(MAT.brass);
+    this.flev = new THREE.Group(); this.flev.position.set(0, .52, 0); this.flev.add(box(.09, .8, .09, this.flm, 0, .4, 0)); this.flev.add(mk(new THREE.SphereGeometry(.1, 20, 14), this.flm, 0, .82, 0)); this.fin.add(this.flev);
+    lab(this, 'die 1', [-.73, .3, 0], { when: t => t < 8 }); lab(this, 'die 2', [.73, .3, 0], { when: t => t < 8 });
+    lab(this, 'HBM memory', [-2.0, .4, -1.15], { when: t => t < 8 });
+    lab(this, 'NV-HBI  10 TB/s', [0, .3, -1.2], { when: t => t > 2.2 && t < 8, hot: () => true });
+  },
+  update(t){
+    const sl = 1 - ease(seg(t, .3, 1.9));
+    this.d1.position.x = -.73 - .3 * sl; this.d2.position.x = .73 + .3 * sl;
+    const br = ease(seg(t, 1.9, 2.5));
+    this.parts.forEach(m => { const { z, ph, dir, sp } = m.userData; const f = ((t * sp + ph) % 1); m.position.set(dir * (-.22 + .44 * f), .2, z); m.visible = br > .05; m.scale.setScalar(br); });
+    this.outlineM.opacity = ease(seg(t, 3.6, 4.3)) * .9;
+    const out = ease(seg(t, 7.8, 8.8)), inn = ease(seg(t, 8.6, 9.6));
+    fadeIn(this.pkg, 1 - out); fadeIn(this.fin, inn);
+    this.fin.position.set(0, .2, .2); this.fin.scale.setScalar(Math.max(.001, inn * 1.1));
+    const flip = Math.sin((t - 8.6) * 4.2) > 0 ? 1 : 0;
+    this.flev.rotation.z = flip ? -.38 : .38; glow(this.flm, flip ? .7 : 0);
+    readout(t < 3.6 ? `two dies, each at the reticle limit\n${t > 2 ? H_('joined by NV-HBI: 10 TB/s') : ' '}\n ` : t < 8 ? `software sees ${H_('one GPU')}\n208 billion transistors\n8 stacks of HBM memory` : `${H_('208 billion')} switches\neach one flipping on and off\n `);
+    big(`× 208,000,000,000<small>the switch from step 10, in silicon</small>`, t > 9.2);
+  }
+});
+
+/* ---------- player ---------- */
+const root = new THREE.Group(); world.add(root);
+const track = $('track');
+SCENES.forEach((s, i) => { const b = document.createElement('button'); b.className = 'seg'; b.setAttribute('aria-label', `Step ${i + 1}: ${s.title}`); b.innerHTML = '<i><b></b></i>'; b.onclick = () => go(i); track.appendChild(b); });
+const fills = [...track.querySelectorAll('b')], segs = [...track.querySelectorAll('.seg')];
+const LEN = SCENES.map(s => Math.max(s.dur, s.text.split(' ').length * .3 + 2));
+let idx = 0, t = 0, playing = true, last = null;
+
+function ensure(s){ if (!s.g){ s.g = new THREE.Group(); s.build(s.g); root.add(s.g); } }
+function resize(){
+  const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) return;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+function setText(){
+  const s = SCENES[idx];
+  $('num').textContent = `${String(idx + 1).padStart(2, '0')} / ${SCENES.length}`;
+  $('title').textContent = s.title; $('cap').textContent = s.text;
+  for (const el of [$('title'), $('cap')]){ el.classList.remove('fade'); void el.offsetWidth; el.classList.add('fade'); }
+  segs.forEach((b, i) => i === idx ? b.setAttribute('aria-current', 'step') : b.removeAttribute('aria-current'));
+}
+function go(i){
+  const n = clamp(i, 0, SCENES.length - 1);
+  SCENES.forEach(s => { if (s.g) s.g.visible = false; hideLabels(s); });
+  idx = n; t = 0; ensure(SCENES[idx]); SCENES[idx].g.visible = true;
+  big('', false); readout('');
+  cv.style.transition = 'none'; cv.style.opacity = '0'; void cv.offsetWidth; cv.style.transition = ''; requestAnimationFrame(() => { cv.style.opacity = '1'; });
+  setText(); setBtn();
+}
+function setBtn(){
+  const ended = idx === SCENES.length - 1 && t >= LEN[idx];
+  $('playLabel').textContent = playing ? 'Pause' : ended ? 'Replay' : 'Play';
+  $('play').setAttribute('aria-label', $('playLabel').textContent);
+  $('playIcon').innerHTML = playing ? '<path d="M4 2h3v12H4zM9 2h3v12H9z"/>' : '<path d="M4 2l10 6-10 6z"/>';
+  $('pz').classList.toggle('on', !playing && !ended);
+}
+function toggle(){
+  if (!playing && idx === SCENES.length - 1 && t >= LEN[idx]){ playing = true; go(0); return; }
+  playing = !playing; setBtn();
+}
+const camPos = new THREE.Vector3(), camTgt = new THREE.Vector3();
+function render(){
+  const s = SCENES[idx];
+  const st = s.free ? t : Math.min(t, s.dur);
+  s.update(st);
+  const [p, q] = s.cam;
+  camTgt.set(...q); camPos.set(...p).sub(camTgt);
+  camPos.applyAxisAngle(new THREE.Vector3(0, 1, 0), .07 * Math.sin(t * .22));
+  camera.position.copy(camTgt).add(camPos); camera.lookAt(camTgt);
+  renderer.render(world, camera);
+  placeLabels(s, st);
+}
+function tick(ts){
+  if (last == null) last = ts;
+  const dt = Math.min(.05, (ts - last) / 1000); last = ts;
+  if (playing){
+    t += dt;
+    if (t >= LEN[idx]){
+      if (idx < SCENES.length - 1) go(idx + 1);
+      else { t = LEN[idx]; playing = false; setBtn(); }
+    }
+  }
+  render();
+  fills.forEach((f, i) => f.style.width = (i < idx ? 100 : i > idx ? 0 : 100 * Math.min(1, t / LEN[idx])) + '%');
+  requestAnimationFrame(tick);
+}
+$('prev').onclick = () => go(t > 1.5 ? idx : idx - 1);
+$('next').onclick = () => { if (idx < SCENES.length - 1) go(idx + 1); };
+$('play').onclick = toggle;
+$('stage').onclick = toggle;
+document.addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) return;
+  if (e.key === 'ArrowRight'){ if (idx < SCENES.length - 1) go(idx + 1); e.preventDefault(); }
+  else if (e.key === 'ArrowLeft'){ go(t > 1.5 ? idx : idx - 1); e.preventDefault(); }
+  else if (e.key === ' '){ toggle(); e.preventDefault(); }
+});
+new ResizeObserver(resize).observe(cv);
+window.__seek = (i, tm) => { playing = false; go(i); t = tm; setBtn(); resize(); render(); };
+
+try { await Promise.race([document.fonts.load(`600 80px ${MONO}`), new Promise(r => setTimeout(r, 1500))]); } catch (e) {}
+resize(); go(0); requestAnimationFrame(tick);
+</script>
+</body>
+</html>

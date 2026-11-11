@@ -1,0 +1,927 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How a Computer Thinks</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* layout: one column, a lab-bench stage on top, the step's title, caption and transport underneath */
+  --bg:#0e1013;
+  --panel:#13161a;
+  --ink:#ebe7df;
+  --dim:#939ba5;
+  --line:#272d35;
+  --amber:#ffb547;
+  --display:"Archivo","Arial Narrow",Arial,sans-serif;
+  --body:"Source Serif 4",Georgia,"Times New Roman",serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font-family:var(--body);-webkit-font-smoothing:antialiased}
+.wrap{max-width:760px;margin:0 auto;padding:32px 20px 48px;display:flex;flex-direction:column;gap:20px}
+header{display:flex;flex-direction:column;gap:8px}
+h1{font-family:var(--display);font-stretch:72%;font-weight:800;text-transform:uppercase;font-size:clamp(34px,7vw,52px);line-height:.92;letter-spacing:.005em;margin:0;text-wrap:balance}
+h1 span{color:var(--amber)}
+.sub{margin:0;color:var(--dim);font-size:17px;line-height:1.45;max-width:52ch}
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer}
+canvas{display:block;width:100%;aspect-ratio:5/4;height:auto}
+.step{display:flex;flex-direction:column;gap:10px}
+.meta{display:flex;align-items:baseline;gap:14px}
+.num{font-family:var(--mono);font-size:15px;color:var(--amber);font-variant-numeric:tabular-nums;white-space:nowrap}
+h2{font-family:var(--display);font-stretch:88%;font-weight:700;font-size:28px;line-height:1.1;margin:0;text-wrap:balance}
+.cap{font-size:18.5px;line-height:1.55;margin:0;max-width:62ch;min-height:4.7em}
+.fade{animation:fadein .45s ease both}
+@keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.controls{display:flex;align-items:center;gap:10px}
+.btn{appearance:none;border:1px solid var(--line);background:var(--panel);color:var(--ink);font-family:var(--mono);font-size:14px;height:40px;min-width:44px;padding:0 14px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
+.btn:hover{border-color:#3c444e}
+.btn:focus-visible,.seg:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.btn svg{width:14px;height:14px;fill:currentColor}
+.btn.play{min-width:96px}
+.track{display:grid;grid-template-columns:repeat(14,1fr);gap:4px;flex:1}
+.seg{appearance:none;border:0;padding:0;height:28px;background:transparent;cursor:pointer;display:flex;align-items:center}
+.seg i{display:block;width:100%;height:4px;border-radius:2px;background:var(--line);overflow:hidden;position:relative}
+.seg i b{position:absolute;inset:0 auto 0 0;background:var(--amber);width:0}
+.seg[aria-current="step"] i{height:6px}
+.foot{color:var(--dim);font-size:14px;font-family:var(--mono);margin:0}
+@media (max-width:560px){
+  .wrap{padding:20px 0 36px;gap:16px}
+  header,.step,.foot{padding:0 16px}
+  .stage{border-radius:0;border-left:0;border-right:0}
+  .controls{flex-wrap:wrap;padding:0 16px}
+  .track{order:-1;flex-basis:100%}
+  .cap{font-size:17.5px}
+  h2{font-size:24px}
+}
+@media (prefers-reduced-motion:reduce){.fade{animation:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>How a computer <span>thinks</span></h1>
+    <p class="sub">Fourteen small steps, from a light switch to Nvidia's Blackwell GPU. Each step builds on the one before.</p>
+  </header>
+
+  <div class="stage" id="stage" title="Tap to pause or play"><canvas id="cv" aria-label="Animation"></canvas></div>
+
+  <div class="controls">
+    <button class="btn" id="prev" aria-label="Previous step"><svg viewBox="0 0 16 16"><path d="M11 2 4 8l7 6z"/></svg></button>
+    <button class="btn play" id="play" aria-label="Pause"><svg viewBox="0 0 16 16" id="playIcon"><path d="M4 2h3v12H4zM9 2h3v12H9z"/></svg><span id="playLabel">Pause</span></button>
+    <button class="btn" id="next" aria-label="Next step"><svg viewBox="0 0 16 16"><path d="M5 2l7 6-7 6z"/></svg></button>
+    <div class="track" id="track"></div>
+  </div>
+
+  <section class="step" aria-live="polite">
+    <div class="meta"><span class="num" id="num">01 / 14</span><h2 id="title"></h2></div>
+    <p class="cap" id="cap"></p>
+  </section>
+
+  <p class="foot">Tap the picture to pause. On a keyboard, the arrow keys step and space pauses.</p>
+</div>
+
+<script>
+(() => {
+const W = 600, H = 480, TAU = Math.PI * 2;
+const MONO = '"IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace';
+const DISP = '"Archivo", "Arial Narrow", Arial, sans-serif';
+const C = {
+  bg:'#13161a', panel:'#1a1f25', wire:'#3a424c', ink:'#ebe7df', ink2:'#a3abb5', ink3:'#5d6670',
+  amber:'#ffb547', hot:'#fff2d6', blue:'#7cc4ff', si:'#1c232c', si2:'#2a3340', n:'#24364a',
+  red:'#d0584f', copper:'#b8743a'
+};
+
+/* ---------- small utilities ---------- */
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const ease = x => x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+const lerp = (a, b, f) => a + (b - a) * f;
+function rng(seed){ return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function hex(h){ h = h.replace('#',''); return [0,2,4].map(i => parseInt(h.slice(i, i + 2), 16)); }
+function mix(a, b, f){ const A = hex(a), B = hex(b); return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * f)).join(',')})`; }
+const bits = (v, n = 4) => v.toString(2).padStart(n, '0');
+
+function path(c, pts){ c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]); }
+function along(pts, p){
+  const ls = []; let L = 0;
+  for (let i = 1; i < pts.length; i++){ const d = Math.hypot(pts[i][0] - pts[i-1][0], pts[i][1] - pts[i-1][1]); ls.push(d); L += d; }
+  let r = clamp(p) * L;
+  for (let i = 0; i < ls.length; i++){
+    if (r <= ls[i] || i === ls.length - 1){ const f = ls[i] ? Math.min(1, r / ls[i]) : 0; return [lerp(pts[i][0], pts[i+1][0], f), lerp(pts[i][1], pts[i+1][1], f)]; }
+    r -= ls[i];
+  }
+}
+function line(c, pts, color, w = 2, dash){ c.save(); path(c, pts); c.strokeStyle = color; c.lineWidth = w; c.lineJoin = 'round'; c.lineCap = 'round'; if (dash) c.setLineDash(dash); c.stroke(); c.restore(); }
+
+/* a wire: grey when dead, amber with moving charge when live (on = 0..1) */
+function wire(c, pts, on, t, o = {}){
+  const w = o.w || 3;
+  c.save(); path(c, pts); c.lineJoin = 'round'; c.lineCap = 'round';
+  c.strokeStyle = C.wire; c.lineWidth = w; c.stroke();
+  if (on > 0.001){
+    c.globalAlpha *= on;
+    c.shadowColor = C.amber; c.shadowBlur = 12; c.strokeStyle = C.amber; c.stroke();
+    c.shadowBlur = 0;
+    if (o.flow !== false){ c.strokeStyle = C.hot; c.lineWidth = Math.max(1.4, w * .55); c.setLineDash([1.5, 13]); c.lineDashOffset = -t * (o.speed || 36); c.stroke(); }
+  }
+  c.restore();
+}
+function txt(c, s, x, y, o = {}){
+  c.save(); c.font = `${o.w || 500} ${Math.max(16, o.size || 17)}px ${o.font || MONO}`;
+  c.fillStyle = o.color || C.ink2; c.textAlign = o.align || 'center'; c.textBaseline = o.base || 'middle';
+  if (o.alpha != null) c.globalAlpha *= o.alpha;
+  if (o.glow){ c.shadowColor = o.color; c.shadowBlur = o.glow; }
+  c.fillText(s, x, y); c.restore();
+}
+function rr(c, x, y, w, h, r){ c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); }
+function box(c, x, y, w, h, o = {}){
+  c.save(); rr(c, x, y, w, h, o.r ?? 6);
+  c.fillStyle = o.fill || C.panel; c.fill();
+  c.lineWidth = o.lw || 1.5; c.strokeStyle = o.stroke || C.wire; c.stroke();
+  if (o.glow > 0){ c.globalAlpha *= o.glow; c.strokeStyle = C.amber; c.shadowColor = C.amber; c.shadowBlur = 14; c.lineWidth = 2; c.stroke(); }
+  c.restore();
+}
+function junction(c, x, y, on){ c.save(); c.beginPath(); c.arc(x, y, 4.5, 0, TAU); c.fillStyle = on ? C.amber : C.wire; c.fill(); c.restore(); }
+function bit(c, x, y, v, o = {}){
+  const s = o.size || 32, lit = v === 1;
+  c.save(); if (lit){ c.shadowColor = C.amber; c.shadowBlur = 14; }
+  rr(c, x - s/2, y - s/2, s, s, 5); c.fillStyle = lit ? C.amber : C.panel; c.fill();
+  c.shadowBlur = 0; c.lineWidth = 1.5; c.strokeStyle = lit ? C.amber : C.wire; c.stroke(); c.restore();
+  txt(c, v == null ? '?' : String(v), x, y + 1, { size: o.fs || Math.round(s * .55), w: 600, color: lit ? C.bg : (v == null ? C.ink3 : C.ink2) });
+}
+function pill(c, s, x, y, o = {}){
+  c.save(); c.font = `600 ${o.size || 16}px ${MONO}`;
+  const w = c.measureText(s).width + 18, h = (o.size || 16) + 12;
+  c.shadowColor = C.amber; c.shadowBlur = 12; rr(c, x - w/2, y - h/2, w, h, h/2); c.fillStyle = C.amber; c.fill(); c.restore();
+  txt(c, s, x, y + 1, { size: o.size || 16, w: 600, color: C.bg });
+}
+function battery(c, x, y, on, t, flip = false){
+  wire(c, [[x, y - 30], [x, y - 7]], on, t, { flow: false });
+  wire(c, [[x, y + 7], [x, y + 30]], on, t, { flow: false });
+  const longY = flip ? y + 7 : y - 7, shortY = flip ? y - 7 : y + 7;
+  c.save(); c.lineCap = 'butt'; c.strokeStyle = C.ink;
+  c.lineWidth = 3; c.beginPath(); c.moveTo(x - 20, longY); c.lineTo(x + 20, longY); c.stroke();
+  c.lineWidth = 7; c.beginPath(); c.moveTo(x - 11, shortY); c.lineTo(x + 11, shortY); c.stroke(); c.restore();
+  txt(c, '+', x - 30, longY, { size: 19, color: C.ink2 });
+}
+function lamp(c, x, y, on, r = 24){
+  c.save();
+  if (on > 0){
+    const g = c.createRadialGradient(x, y, r * .4, x, y, r * 4.2);
+    g.addColorStop(0, `rgba(255,181,71,${.5 * on})`); g.addColorStop(1, 'rgba(255,181,71,0)');
+    c.fillStyle = g; c.beginPath(); c.arc(x, y, r * 4.2, 0, TAU); c.fill();
+  }
+  c.beginPath(); c.arc(x, y, r, 0, TAU); c.fillStyle = mix(C.panel, '#ffcd78', on); c.fill();
+  c.lineWidth = 2; c.strokeStyle = on > .5 ? '#ffd897' : C.ink3; c.stroke();
+  c.beginPath(); c.moveTo(x, y - r); c.lineTo(x, y - 12);
+  [[7,-8],[-7,-3],[7,2],[-7,7],[0,11]].forEach(([dx, dy]) => c.lineTo(x + dx, y + dy));
+  c.lineTo(x, y + r); c.strokeStyle = on > .5 ? '#fff8ea' : C.ink3; c.lineWidth = 1.8; c.lineJoin = 'round'; c.stroke();
+  c.restore();
+}
+/* hinged switch: ang 0 = closed, negative = raised */
+function lever(c, px, py, len, ang, lit, t){
+  const ex = px + Math.cos(ang) * len, ey = py + Math.sin(ang) * len;
+  wire(c, [[px, py], [ex, ey]], lit, t, { w: 4, flow: false });
+  c.save();
+  for (const [x, y] of [[px, py], [px + len, py]]){ c.beginPath(); c.arc(x, y, 5, 0, TAU); c.fillStyle = C.bg; c.fill(); c.lineWidth = 2; c.strokeStyle = lit > .5 ? C.amber : C.ink2; c.stroke(); }
+  c.restore();
+}
+/* transistor drawn as a switch in a box with a control pin on top; terminals at x±24, pin at y-30 */
+function tr(c, x, y, g, lit, t){
+  box(c, x - 24, y - 16, 48, 32, { r: 7, fill: C.bg, stroke: C.ink3 });
+  wire(c, [[x - 24, y], [x - 14, y]], lit, t, { flow: false });
+  wire(c, [[x + 14, y], [x + 24, y]], lit, t, { flow: false });
+  lever(c, x - 14, y, 28, -(1 - g) * .55, lit, t);
+  line(c, [[x, y - 16], [x, y - 30]], g > .5 ? C.amber : C.wire, 2.5);
+}
+function ground(c, x, y){ [24, 15, 6].forEach((w, i) => line(c, [[x - w/2, y + i * 6], [x + w/2, y + i * 6]], C.ink3, 2)); }
+function notGate(c, x, y, dir, outOn){
+  c.save(); c.beginPath();
+  c.moveTo(x - 20 * dir, y - 19); c.lineTo(x - 20 * dir, y + 19); c.lineTo(x + 14 * dir, y); c.closePath();
+  c.fillStyle = C.panel; c.fill(); c.lineWidth = 1.8; c.strokeStyle = outOn ? C.amber : C.ink3; c.stroke();
+  c.beginPath(); c.arc(x + 19 * dir, y, 5, 0, TAU); c.fill(); c.stroke(); c.restore();
+}
+function legend(c, y = 452){
+  wire(c, [[196, y], [226, y]], 1, 0, { flow: false }); txt(c, 'lit = 1', 236, y, { align: 'left', size: 16 });
+  wire(c, [[330, y], [360, y]], 0, 0); txt(c, 'dark = 0', 370, y, { align: 'left', size: 16 });
+}
+function readout(c, s, on, y = 428){ txt(c, s, 300, y, { size: 22, w: 600, color: on ? C.amber : C.ink2, glow: on ? 10 : 0 }); }
+
+/* ---------- the fourteen steps ---------- */
+const SCENES = [];
+
+/* 1. a switch */
+SCENES.push({
+  title: 'A switch',
+  text: 'Close the switch and current flows from the battery, through the lamp, and back. Open it and the current stops. That gives two states, off and on, which a computer writes as 0 and 1.',
+  dur: 7.5,
+  draw(c, t){
+    const close = ease(seg(t, .8, 1.2)) * (1 - ease(seg(t, 4.9, 5.3)));
+    const on = close > .97 ? 1 : 0;
+    battery(c, 100, 240, on, t);
+    wire(c, [[100, 210], [100, 120], [250, 120]], on, t);
+    wire(c, [[340, 120], [500, 120], [500, 216]], on, t);
+    wire(c, [[500, 264], [500, 360], [100, 360], [100, 270]], on, t);
+    lever(c, 250, 120, 90, -(1 - close) * .5, on, t);
+    lamp(c, 500, 240, on);
+    txt(c, 'switch', 295, 64);
+    txt(c, 'battery', 132, 240, { align: 'left' });
+    txt(c, 'lamp', 538, 240, { align: 'left' });
+    readout(c, on ? 'on  =  1' : 'off  =  0', on);
+  }
+});
+
+/* 2. relay */
+SCENES.push({
+  title: 'A switch flipped by electricity',
+  text: 'Now flip the switch with an electromagnet instead of a hand. A small current on the control wire magnetizes the coil, and the coil pulls the switch shut. Electricity can now flip a switch, so one circuit can control another.',
+  dur: 7.5,
+  draw(c, t){
+    const ctl = (t > 1 && t < 4.7) ? 1 : 0;
+    const close = ease(seg(t, 1.12, 1.36)) * (1 - ease(seg(t, 4.7, 4.85)));
+    const on = ctl && close > .97 ? 1 : 0;
+    battery(c, 100, 240, on, t);
+    wire(c, [[100, 210], [100, 120], [250, 120]], on, t);
+    wire(c, [[340, 120], [500, 120], [500, 216]], on, t);
+    wire(c, [[500, 264], [500, 360], [100, 360], [100, 270]], on, t);
+    // control circuit
+    wire(c, [[188, 262], [275, 262], [275, 172]], ctl, t, { w: 2.5 });
+    wire(c, [[325, 172], [325, 262]], ctl, t, { w: 2.5 });
+    ground(c, 325, 266);
+    c.save(); c.beginPath(); c.arc(180, 262, 7, 0, TAU); c.fillStyle = ctl ? C.amber : C.panel; c.fill(); c.lineWidth = 2; c.strokeStyle = ctl ? C.amber : C.ink2; c.stroke(); c.restore();
+    txt(c, 'control', 180, 294);
+    // coil
+    if (ctl){
+      c.save(); c.setLineDash([3, 7]); c.lineDashOffset = -t * 14; c.strokeStyle = 'rgba(255,181,71,.38)'; c.lineWidth = 1.5;
+      [[58, 24], [76, 36]].forEach(([rx, ry]) => { c.beginPath(); c.ellipse(300, 160, rx, ry, 0, 0, TAU); c.stroke(); }); c.restore();
+    }
+    box(c, 258, 155, 84, 10, { r: 2, fill: '#3b434d', stroke: '#3b434d' });
+    c.save(); c.strokeStyle = ctl ? '#e2995a' : C.copper; c.lineWidth = 2.4;
+    for (let i = 0; i < 10; i++){ const x = 266 + i * 7.6; c.beginPath(); c.moveTo(x, 148); c.lineTo(x + 5, 172); c.stroke(); }
+    c.restore();
+    lever(c, 250, 120, 90, -(1 - close) * .5, on, t);
+    lamp(c, 500, 240, on);
+    txt(c, 'coil', 360, 188, { align: 'left' });
+    txt(c, 'lamp', 538, 240, { align: 'left' });
+    readout(c, `control ${ctl}  →  lamp ${on}`, on);
+  }
+});
+
+/* 3. transistor */
+const ELEC = (() => { const r = rng(7), a = [];
+  for (let i = 0; i < 34; i++) a.push({ hx: i < 23 ? 176 + r() * 58 : 158 + r() * 284, hy: i < 23 ? 240 + r() * 26 : 286 + r() * 64, cx: 246 + (i % 23) * 4.9 + r() * 2, cy: 236 + r() * 8, ph: r() * TAU, ch: i < 23 });
+  for (let i = 0; i < 18; i++){ const left = i < 9; a.push({ hx: (left ? 174 : 364) + r() * 62, hy: 238 + r() * 30, ph: r() * TAU, fixed: true }); }
+  return a; })();
+SCENES.push({
+  title: 'The same switch, in silicon',
+  text: 'A transistor does the relay’s job with no moving parts. On its own, this silicon barely conducts. A voltage on the gate draws electrons out of the source into a thin layer under the insulator, forming a channel that current can cross. A modern phone chip holds around 20 billion of them.',
+  dur: 8.5,
+  draw(c, t){
+    const g = ease(seg(t, 1.2, 2.2)) * (1 - ease(seg(t, 6.2, 7)));
+    const on = clamp((g - .8) / .2);
+    battery(c, 80, 255, on, t, true);
+    wire(c, [[80, 285], [80, 440], [520, 440], [520, 279]], on, t, { flow: false });
+    lamp(c, 520, 255, on);
+    wire(c, [[520, 231], [520, 120], [395, 120], [395, 232]], on, t, { flow: false });
+    wire(c, [[205, 232], [205, 120], [80, 120], [80, 225]], on, t, { flow: false });
+    // silicon body
+    box(c, 150, 232, 300, 128, { r: 4, fill: C.si, stroke: C.si2 });
+    box(c, 170, 232, 70, 42, { r: 3, fill: C.n, stroke: C.n });
+    box(c, 360, 232, 70, 42, { r: 3, fill: C.n, stroke: C.n });
+    c.save(); c.fillStyle = '#7d8a98'; c.fillRect(236, 224, 128, 8); c.restore();
+    box(c, 240, 194, 120, 30, { r: 3, fill: mix('#4a535e', C.amber, g), stroke: mix('#4a535e', C.amber, g) });
+    txt(c, 'gate', 300, 210, { size: 16, w: 600, color: g > .5 ? C.bg : C.ink });
+    wire(c, [[300, 152], [300, 194]], g, t, { flow: false });
+    c.save(); c.beginPath(); c.arc(300, 146, 7, 0, TAU); c.fillStyle = g > .5 ? C.amber : C.panel; c.fill(); c.lineWidth = 2; c.strokeStyle = g > .5 ? C.amber : C.ink2; c.stroke(); c.restore();
+    txt(c, 'control', 300, 108);
+    // channel
+    c.save(); c.fillStyle = `rgba(124,196,255,${.28 * g})`; c.fillRect(240, 233, 120, 13); c.restore();
+    // electrons
+    c.save(); c.fillStyle = C.blue;
+    for (const e of ELEC){
+      const jx = Math.sin(t * 2.2 + e.ph) * 1.6, jy = Math.cos(t * 1.9 + e.ph) * 1.6;
+      let x, y;
+      if (e.fixed){ x = e.hx + jx; y = e.hy + jy; }
+      else if (e.ch){ x = lerp(e.hx, e.cx, g) + jx * (1 - g * .6); y = lerp(e.hy, e.cy, g) + jy * (1 - g * .6); }
+      else { x = e.hx + jx; y = e.hy + jy; }
+      c.globalAlpha = .85; c.beginPath(); c.arc(x, y, 2.6, 0, TAU); c.fill();
+    }
+    if (on > 0){
+      c.globalAlpha = on;
+      for (let i = 0; i < 12; i++){
+        const x = 172 + ((i * 22 + t * 64) % 256);
+        const y = (x < 240 || x > 360) ? 252 : 240;
+        c.beginPath(); c.arc(x, y, 2.8, 0, TAU); c.fill();
+      }
+    }
+    c.restore();
+    txt(c, 'source', 205, 386); txt(c, 'drain', 395, 386); txt(c, 'silicon', 300, 386, { color: C.ink3 });
+    txt(c, 'blue dots: electrons', 300, 412, { size: 16, color: C.blue });
+  }
+});
+
+/* 4. AND / OR */
+const COMBOS = [[0, 0], [0, 1], [1, 0], [1, 1]];
+SCENES.push({
+  title: 'Switches that decide',
+  text: 'Draw each transistor as a switch with a control input on top. Put two in a row and the lamp lights only when A and B are both on, which is called an AND gate. Put them side by side and either one is enough, which makes an OR gate. Circuits like these are logic gates.',
+  dur: 16,
+  draw(c, t){
+    const ph = t < 8 ? 0 : 1, tt = ph ? t - 8 : t;
+    const k = clamp(Math.floor((tt - .5) / 1.8), -1, 3);
+    const cur = k < 0 ? [0, 0] : COMBOS[k], prev = k <= 0 ? [0, 0] : COMBOS[k - 1];
+    const s = k < 0 ? 1 : ease(seg(tt - .5 - k * 1.8, 0, .25));
+    const ga = lerp(prev[0], cur[0], s), gb = lerp(prev[1], cur[1], s);
+    const [A, B] = cur, settled = s > .95;
+    const out = settled && (ph ? (A | B) : (A & B)) ? 1 : 0;
+    c.save(); c.globalAlpha *= ease(seg(tt, 0, .35)) * (ph ? 1 : 1 - ease(seg(tt, 7.6, 8)));
+    battery(c, 80, 200, out, t);
+    if (!ph){
+      wire(c, [[80, 170], [80, 120], [206, 120]], out, t);
+      tr(c, 230, 120, ga, out, t);
+      wire(c, [[254, 120], [326, 120]], out, t);
+      tr(c, 350, 120, gb, out, t);
+      wire(c, [[374, 120], [520, 120], [520, 176]], out, t);
+      bit(c, 230, 56, A, { size: 30 }); wire(c, [[230, 71], [230, 90]], A, t, { flow: false, w: 2.5 });
+      bit(c, 350, 56, B, { size: 30 }); wire(c, [[350, 71], [350, 90]], B, t, { flow: false, w: 2.5 });
+      txt(c, 'A', 202, 56, { align: 'right', size: 18, color: C.ink }); txt(c, 'B', 322, 56, { align: 'right', size: 18, color: C.ink });
+    } else {
+      const la = settled && A ? 1 : 0, lb = settled && B ? 1 : 0;
+      wire(c, [[80, 170], [80, 145], [170, 145]], out, t);
+      wire(c, [[170, 145], [170, 105], [276, 105]], la, t); tr(c, 300, 105, ga, la, t); wire(c, [[324, 105], [430, 105], [430, 145]], la, t);
+      wire(c, [[170, 145], [170, 200], [276, 200]], lb, t); tr(c, 300, 200, gb, lb, t); wire(c, [[324, 200], [430, 200], [430, 145]], lb, t);
+      wire(c, [[430, 145], [520, 145], [520, 176]], out, t);
+      junction(c, 170, 145, out); junction(c, 430, 145, out);
+      bit(c, 300, 45, A, { size: 28 }); wire(c, [[300, 59], [300, 75]], A, t, { flow: false, w: 2.5 });
+      bit(c, 300, 146, B, { size: 28 }); wire(c, [[300, 160], [300, 170]], B, t, { flow: false, w: 2.5 });
+      txt(c, 'A', 276, 45, { align: 'right', size: 18, color: C.ink }); txt(c, 'B', 276, 146, { align: 'right', size: 18, color: C.ink });
+    }
+    lamp(c, 520, 200, out);
+    wire(c, [[520, 224], [520, 280], [80, 280], [80, 230]], out, t);
+    // truth table
+    txt(c, ph ? 'OR' : 'AND', 92, 392, { font: DISP, size: 44, w: 800, color: C.ink });
+    const xs = [262, 334, 406, 478];
+    txt(c, 'A', 214, 342, { align: 'right' }); txt(c, 'B', 214, 378, { align: 'right' }); txt(c, 'lamp', 214, 430, { align: 'right' });
+    line(c, [[226, 404], [512, 404]], C.wire, 1.5);
+    xs.forEach((x, i) => {
+      if (i === k){ c.save(); rr(c, x - 24, 322, 48, 132, 8); c.strokeStyle = 'rgba(255,181,71,.55)'; c.lineWidth = 1.5; c.stroke(); c.restore(); }
+      if (i <= k){
+        const [a, b] = COMBOS[i], o = ph ? (a | b) : (a & b);
+        const show = i < k || settled;
+        bit(c, x, 342, a, { size: 26 }); bit(c, x, 378, b, { size: 26 });
+        if (show) bit(c, x, 430, o, { size: 26 });
+      } else {
+        txt(c, '·', x, 342, { color: C.ink3 }); txt(c, '·', x, 378, { color: C.ink3 }); txt(c, '·', x, 430, { color: C.ink3 });
+      }
+    });
+    c.restore();
+  }
+});
+
+/* 5. half adder */
+SCENES.push({
+  title: 'Adding with gates',
+  text: 'From here on, a lit wire means 1 and a dark wire means 0. In binary, 1 + 1 = 10, which is two. The right-hand digit is 1 when exactly one input is 1, which is what an XOR gate computes. The carry is 1 only when both inputs are 1, which is AND. XOR is built from a handful of the same switches.',
+  dur: 8.4,
+  draw(c, t){
+    const k = clamp(Math.floor((t - .3) / 2), 0, 3);
+    const [a, b] = COMBOS[k];
+    const settled = (t - .3 - k * 2) > .3 || t < .3;
+    const sum = settled ? a ^ b : (k ? COMBOS[k - 1][0] ^ COMBOS[k - 1][1] : 0);
+    const car = settled ? a & b : (k ? COMBOS[k - 1][0] & COMBOS[k - 1][1] : 0);
+    txt(c, `${a} + ${b} = ${car}${sum}`, 300, 58, { font: MONO, size: 34, w: 600, color: C.ink });
+    txt(c, settled ? `${a + b} in decimal` : ' ', 300, 98, { size: 16 });
+    bit(c, 80, 170, a, { size: 34 }); bit(c, 80, 310, b, { size: 34 });
+    txt(c, 'A', 80, 136, { color: C.ink }); txt(c, 'B', 80, 276, { color: C.ink });
+    wire(c, [[97, 170], [180, 170], [180, 158], [245, 158]], a, t, { flow: false });
+    wire(c, [[180, 170], [180, 298], [198, 298], ...Array.from({length: 9}, (_, q) => [205 - 7 * Math.cos(Math.PI * q / 8), 298 - 7 * Math.sin(Math.PI * q / 8)]), [212, 298], [245, 298]], a, t, { flow: false });
+    wire(c, [[97, 310], [205, 310], [205, 322], [245, 322]], b, t, { flow: false });
+    wire(c, [[205, 310], [205, 182], [245, 182]], b, t, { flow: false });
+    junction(c, 180, 170, a); junction(c, 205, 310, b);
+    box(c, 245, 135, 110, 70, { glow: sum });
+    box(c, 245, 275, 110, 70, { glow: car });
+    txt(c, 'XOR', 300, 162, { font: DISP, size: 22, w: 800, color: C.ink }); txt(c, 'just one', 300, 186, { size: 16 });
+    txt(c, 'AND', 300, 302, { font: DISP, size: 22, w: 800, color: C.ink }); txt(c, 'both', 300, 326, { size: 16 });
+    wire(c, [[355, 170], [461, 170]], sum, t, { flow: false });
+    wire(c, [[355, 310], [461, 310]], car, t, { flow: false });
+    bit(c, 480, 170, sum, { size: 34 }); bit(c, 480, 310, car, { size: 34 });
+    txt(c, 'sum', 480, 136, { color: C.ink }); txt(c, 'carry', 480, 276, { color: C.ink });
+    legend(c, 420);
+  }
+});
+
+/* 6. ripple adder */
+const RA = [1, 0, 1, 0], RB = [1, 1, 0, 0]; // bit 0 first: 5 and 3
+const RS = [], RC = []; (() => { let cin = 0; for (let i = 0; i < 4; i++){ RS.push(RA[i] ^ RB[i] ^ cin); const co = (RA[i] & RB[i]) | (cin & (RA[i] ^ RB[i])); RC.push(co); cin = co; } })();
+SCENES.push({
+  title: 'Bigger numbers',
+  text: 'Each box adds one column of the sum. It takes a digit of A, a digit of B, and the carry from the column to its right. Chain four boxes to add 4-bit numbers, here 5 + 3. A column can’t finish until its neighbor hands over the carry, so the answer ripples from right to left.',
+  dur: 10,
+  draw(c, t){
+    const xs = [495, 385, 275, 165];
+    const T = i => 1.4 + i * 1.1;
+    const live = t > .3 ? 1 : 0;
+    txt(c, 'A', 110, 118, { size: 19, color: C.ink }); txt(c, 'B', 110, 160, { size: 19, color: C.ink });
+    txt(c, '= 5', 528, 118, { align: 'left', color: C.ink }); txt(c, '= 3', 528, 160, { align: 'left', color: C.ink });
+    txt(c, 'sum', 110, 350, { size: 19, color: C.ink });
+    for (let i = 0; i < 4; i++){
+      const x = xs[i], done = t > T(i), busy = t > T(i) - .7 && !done;
+      bit(c, x, 118, live ? RA[i] : 0, { size: 30 }); bit(c, x, 160, live ? RB[i] : 0, { size: 30 });
+      wire(c, [[x - 15, 118], [x - 28, 118], [x - 28, 223]], live && RA[i], t, { flow: false, w: 2.5 });
+      wire(c, [[x, 175], [x, 223]], live && RB[i], t, { flow: false, w: 2.5 });
+      box(c, x - 38, 223, 76, 64, { glow: busy ? .6 + .4 * Math.sin(t * 12) : 0 });
+      txt(c, '+', x, 255, { font: DISP, size: 30, w: 700, color: done ? C.ink : C.ink3 });
+      wire(c, [[x, 287], [x, 335]], done && RS[i], t, { flow: false, w: 2.5 });
+      bit(c, x, 350, done ? RS[i] : null, { size: 30 });
+      const nx = i < 3 ? xs[i + 1] + 38 : 87;
+      wire(c, [[x - 38, 255], [nx, 255]], done && RC[i], t, { flow: false });
+    }
+    const fin = t > T(3);
+    bit(c, 70, 255, fin ? RC[3] : null, { size: 30 }); txt(c, 'carry', 70, 290, { size: 16 });
+    if (fin) txt(c, '= 8', 528, 350, { align: 'left', color: C.amber, w: 600 });
+    const n = Math.min(4, [0, 1, 2, 3].filter(i => t > T(i)).length);
+    if (fin) txt(c, '0101 + 0011 = 1000', 300, 428, { size: 22, w: 600, color: C.amber, glow: 8 });
+    else if (t > .3) txt(c, `columns finished: ${n} of 4`, 300, 428, { size: 18 });
+  }
+});
+
+/* 7. memory */
+SCENES.push({
+  title: 'Remembering',
+  text: 'A NOT gate is two transistors wired to output the opposite of their input. Loop two of them and each holds the other in place. A brief pulse on set stores a 1, and the loop keeps it after the pulse ends. A pulse on reset stores a 0. That loop is one bit of memory.',
+  dur: 9,
+  draw(c, t){
+    const SET = tt => (tt >= 1.5 && tt < 2.1) ? 1 : 0, RESET = tt => (tt >= 5.5 && tt < 6.1) ? 1 : 0;
+    const Q = tt => SET(tt) || (tt >= 1.6 && tt < 5.62) ? 1 : 0;
+    const set = SET(t), reset = RESET(t);
+    const q = Q(t), nq = reset ? 1 : 1 - Q(t - .12);
+    wire(c, [[274, 170], [460, 170], [460, 290], [372, 290]], q, t, { flow: false });
+    wire(c, [[460, 170], [513, 170]], q, t, { flow: false });
+    wire(c, [[326, 290], [150, 290], [150, 170], [228, 170]], nq, t, { flow: false });
+    wire(c, [[513, 240], [460, 240]], set, t, { flow: false, w: 2.5 });
+    wire(c, [[97, 240], [150, 240]], reset, t, { flow: false, w: 2.5 });
+    junction(c, 460, 240, q); junction(c, 150, 240, nq); junction(c, 460, 170, q);
+    notGate(c, 250, 170, 1, q);
+    notGate(c, 350, 290, -1, nq);
+    txt(c, 'NOT', 247, 132, { size: 15 }); txt(c, 'NOT', 352, 328, { size: 15 });
+    [[520, 240, set], [90, 240, reset]].forEach(([x, y, v]) => { c.save(); c.beginPath(); c.arc(x, y, 7, 0, TAU); c.fillStyle = v ? C.amber : C.panel; c.fill(); c.lineWidth = 2; c.strokeStyle = v ? C.amber : C.ink2; c.stroke(); c.restore(); });
+    txt(c, 'set', 534, 240, { align: 'left', color: C.ink }); txt(c, 'reset', 76, 240, { align: 'right', color: C.ink });
+    bit(c, 530, 170, q, { size: 34 }); txt(c, 'stored', 530, 136, { size: 16 });
+    const msg = t < 1.5 ? 'holding 0' : t < 2.1 ? 'set pulse' : t < 5.5 ? 'set released, still holding 1' : t < 6.1 ? 'reset pulse' : 'holding 0';
+    txt(c, msg, 305, 230, { size: 16, color: (t >= 2.1 && t < 5.5) ? C.amber : C.ink2 });
+    // timing chart
+    const x0 = 150, x1 = 560, rows = [['set', 380, tt => (tt >= 1.5 && tt < 2.1) ? 1 : 0], ['reset', 414, tt => (tt >= 5.5 && tt < 6.1) ? 1 : 0], ['stored', 448, Q]];
+    const cx = x0 + (x1 - x0) * t / this.dur;
+    rows.forEach(([name, y, fn]) => {
+      txt(c, name, x0 - 14, y - 7, { align: 'right', size: 16 });
+      const pts = []; let pv = fn(0);
+      for (let i = 0; i <= 200; i++){ const tm = this.dur * i / 200, v = fn(tm), x = x0 + (x1 - x0) * i / 200; if (v !== pv) pts.push([x, y - pv * 16]); pts.push([x, y - v * 16]); pv = v; }
+      line(c, pts, C.ink3, 1.5);
+      c.save(); c.beginPath(); c.rect(x0 - 2, y - 24, cx - x0 + 2, 30); c.clip(); line(c, pts, C.amber, 2); c.restore();
+    });
+    line(c, [[cx, 358], [cx, 454]], 'rgba(235,231,223,.35)', 1, [3, 4]);
+  }
+});
+
+/* 8. clock + register = counter */
+SCENES.push({
+  title: 'The clock',
+  text: 'A register is a row of memory bits, four of the loops from step 7 side by side. Logic needs a moment to settle, as the ripple showed, so a clock signal waits out that moment and then tells the register to save the result. Here the logic adds 1, so the register counts. A 4 GHz processor ticks four billion times a second.',
+  dur: 12.4,
+  draw(c, t){
+    const P = 1.2, E0 = .6;
+    const clk = tm => (((tm % P) + P) % P) >= E0 ? 1 : 0;
+    const edges = t < E0 ? 0 : Math.floor((t - E0) / P) + 1;
+    const n = Math.min(15, edges);
+    const lastEdge = edges ? E0 + (edges - 1) * P : -9;
+    const flash = 1 - seg(t, lastEdge, lastEdge + .4);
+    const settling = t - lastEdge < .5;
+    // scrolling clock trace
+    txt(c, 'clock', 40, 68, { align: 'left', color: C.ink });
+    const X = tm => 300 + (tm - t) * 90;
+    const pts = []; let pv = clk(t - 2.2);
+    for (let i = 0; i <= 240; i++){ const tm = t - 2.2 + 4.4 * i / 240, v = clk(tm), x = X(tm); if (v !== pv) pts.push([x, 88 - pv * 34]); pts.push([x, 88 - v * 34]); pv = v; }
+    c.save(); c.beginPath(); c.rect(118, 40, 452, 60); c.clip();
+    line(c, pts, C.ink3, 2);
+    c.beginPath(); c.rect(118, 40, 182, 60); c.clip(); line(c, pts, C.amber, 2.4); c.restore();
+    line(c, [[300, 44], [300, 96]], 'rgba(235,231,223,.4)', 1, [3, 4]);
+    wire(c, [[300, 100], [300, 140]], clk(t), t, { flow: false, w: 2.5 });
+    // register
+    box(c, 190, 140, 220, 60, { glow: flash });
+    txt(c, 'register', 182, 125, { align: 'right', size: 16 });
+    bits(n).split('').forEach((b, i) => bit(c, 222 + i * 52, 170, +b, { size: 36 }));
+    // loop
+    const nxt = (n + 1) % 16;
+    line(c, [[410, 170], [490, 170], [490, 300], [360, 300]], C.ink3, 5);
+    line(c, [[240, 300], [110, 300], [110, 170], [190, 170]], C.ink3, 5);
+    box(c, 240, 272, 120, 56, { glow: settling ? .8 : 0 });
+    txt(c, '+1', 300, 300, { font: DISP, size: 28, w: 800, color: C.ink });
+    txt(c, bits(n), 502, 236, { align: 'left', size: 17, color: C.ink });
+    txt(c, settling ? '…' : bits(nxt), 98, 236, { align: 'right', size: 17, color: settling ? C.ink3 : C.ink });
+    txt(c, `count = ${n}`, 300, 402, { font: DISP, size: 32, w: 800, color: C.ink });
+    txt(c, settling && edges ? 'tick: register saves, adder settles' : 'waiting for the next tick', 300, 440, { size: 16, color: settling && edges ? C.amber : C.ink2 });
+  }
+});
+
+/* 9. tiny CPU */
+const PROG = [
+  { src: 'LOAD  A, 5',   dec: 'A ← 5',          kind: 'load', reg: 'A', val: 5 },
+  { src: 'LOAD  B, 3',   dec: 'B ← 3',          kind: 'load', reg: 'B', val: 3 },
+  { src: 'ADD   A, B',   dec: 'A ← A + B',      kind: 'add' },
+  { src: 'STORE A, [7]', dec: 'memory[7] ← A', kind: 'store' },
+];
+function cpuState(n){ const s = { A: 0, B: 0, M: 0 }; for (let i = 0; i < n; i++){ const p = PROG[i]; if (p.kind === 'load') s[p.reg] = p.val; else if (p.kind === 'add') s.A = s.A + s.B; else s.M = s.A; } return s; }
+SCENES.push({
+  title: 'A tiny CPU',
+  text: 'A program is a list of instructions stored in memory as bits. The processor fetches one, decodes it into settings for its switches, executes it, and writes the result. Arithmetic happens in the ALU, which is built around the adder from step 6. The program counter (PC) is the counter from step 8, pointing at the next instruction.',
+  dur: 14,
+  draw(c, t){
+    const D = 3.2, i = Math.floor(t / D), lt = t - i * D, cur = i < 4 ? i : -1;
+    const stage = cur < 0 ? -1 : lt < .9 ? 0 : lt < 1.5 ? 1 : lt < 2.6 ? 2 : 3;
+    const s = cpuState(cur < 0 ? 4 : (stage === 3 ? i + 1 : i));
+    const pre = cpuState(cur < 0 ? 4 : i);
+    const p = cur >= 0 ? PROG[cur] : null;
+    const pc = cur < 0 ? 4 : (stage === 0 ? i : i + 1);
+    const rowY = k => 100 + k * 44;
+    // memory
+    txt(c, 'memory', 32, 44, { align: 'left', color: C.ink });
+    box(c, 30, 62, 222, 286);
+    PROG.forEach((q, k) => {
+      if (k === cur){ c.save(); rr(c, 36, rowY(k) - 17, 210, 34, 5); c.fillStyle = stage === 0 ? 'rgba(255,181,71,.18)' : 'rgba(255,181,71,.08)'; c.fill(); c.restore(); }
+      txt(c, String(k), 50, rowY(k), { color: C.ink3 });
+      txt(c, q.src, 72, rowY(k), { align: 'left', color: k === cur ? C.amber : C.ink, size: 16 });
+    });
+    line(c, [[40, 276], [242, 276]], C.wire, 1, [3, 4]);
+    const mWrite = cur === 3 && stage === 3;
+    if (mWrite){ c.save(); rr(c, 36, 297, 210, 34, 5); c.fillStyle = 'rgba(255,181,71,.18)'; c.fill(); c.restore(); }
+    txt(c, '7', 50, 314, { color: C.ink3 });
+    txt(c, `${s.M}`, 72, 314, { align: 'left', color: mWrite ? C.amber : C.ink, size: 16 });
+    txt(c, s.M ? `(${bits(s.M)})` : '', 100, 314, { align: 'left', color: C.ink3, size: 16 });
+    // control
+    box(c, 300, 62, 270, 78, { glow: stage === 1 ? 1 : 0 });
+    txt(c, 'control', 314, 84, { align: 'left', size: 16 });
+    txt(c, `PC ${pc}`, 314, 116, { align: 'left', color: C.ink, size: 16 });
+    if (p && stage >= 1) txt(c, p.dec, 556, 116, { align: 'right', color: C.amber, size: 18, w: 600 });
+    else if (p && stage === 0) txt(c, 'fetching…', 556, 116, { align: 'right', color: C.ink3, size: 16 });
+    // fetch bus
+    const fy = rowY(Math.max(0, cur));
+    const fetchPath = [[252, fy], [276, fy], [276, 100], [300, 100]];
+    wire(c, fetchPath, stage === 0 ? 1 : 0, t, { w: 4 });
+    // registers
+    const regs = [['A', 300, s.A, pre.A], ['B', 450, s.B, pre.B]];
+    regs.forEach(([name, x, v]) => {
+      const writing = stage === 3 && p && ((p.kind === 'load' && p.reg === name) || (p.kind === 'add' && name === 'A'));
+      box(c, x, 180, 120, 80, { glow: writing ? 1 - seg(lt, 2.6, 3.2) * .6 : 0 });
+      txt(c, name, x + 12, 196, { align: 'left', size: 16 });
+      txt(c, String(v), x + 60, 222, { font: DISP, size: 30, w: 800, color: C.ink });
+      txt(c, bits(v), x + 60, 247, { size: 15, color: C.ink3 });
+    });
+    // ALU
+    const aluBusy = p && p.kind === 'add' && stage === 2;
+    box(c, 330, 300, 210, 60, { glow: aluBusy ? 1 : 0 });
+    txt(c, 'ALU', 344, 330, { align: 'left', font: DISP, size: 20, w: 800, color: C.ink });
+    if (p && p.kind === 'add' && stage >= 2) txt(c, `${pre.A} + ${pre.B} = ${pre.A + pre.B}`, 528, 330, { align: 'right', color: C.amber, size: 17, w: 600 });
+    // data paths
+    const aDown = [[360, 260], [360, 300]], bDown = [[510, 260], [510, 300]];
+    const back = [[435, 300], [435, 220], [420, 220]];
+    const store = [[300, 244], [268, 244], [268, 314], [252, 314]];
+    const ex = seg(lt, 1.5, 2.6);
+    wire(c, aDown, aluBusy && ex < .5 ? 1 : 0, t, { flow: false });
+    wire(c, bDown, aluBusy && ex < .5 ? 1 : 0, t, { flow: false });
+    wire(c, back, aluBusy && ex >= .5 ? 1 : 0, t, { flow: false });
+    wire(c, store, p && p.kind === 'store' && stage === 2 ? 1 : 0, t, { flow: false });
+    // decode lines
+    if (p && stage === 1){
+      const tg = p.kind === 'load' ? [p.reg === 'A' ? [360, 180] : [510, 180]] : p.kind === 'add' ? [[360, 180], [510, 180], [435, 300]] : [[360, 180]];
+      tg.forEach(([x, y]) => line(c, [[435, 140], [x, y]], 'rgba(255,181,71,.7)', 1.5, [4, 5]));
+    }
+    // tokens
+    if (p && stage === 0){ const [x, y] = along(fetchPath, ease(seg(lt, .15, .85))); pill(c, p.src.split(' ')[0], x, y, { size: 14 }); }
+    if (p && stage === 2){
+      if (p.kind === 'load'){ const tx = p.reg === 'A' ? 360 : 510; const [x, y] = along([[435, 140], [tx, 220]], ease(ex)); pill(c, String(p.val), x, y); }
+      if (p.kind === 'add'){
+        if (ex < .5){ const f = ease(ex / .5); pill(c, String(pre.A), 360, lerp(240, 312, f)); pill(c, String(pre.B), 510, lerp(240, 312, f)); }
+        else { const [x, y] = along(back, ease((ex - .5) / .5)); pill(c, String(pre.A + pre.B), x, y); }
+      }
+      if (p.kind === 'store'){ const [x, y] = along(store, ease(ex)); pill(c, String(pre.A), x, y); }
+    }
+    // stage strip
+    ['fetch', 'decode', 'execute', 'write'].forEach((w, k) => {
+      const x = 150 + k * 100, on = k === stage;
+      txt(c, w, x, 436, { size: 17, w: on ? 600 : 500, color: on ? C.amber : C.ink3 });
+      if (on) line(c, [[x - 30, 452], [x + 30, 452]], C.amber, 2);
+      if (k < 3) txt(c, '→', x + 50, 436, { size: 15, color: C.ink3 });
+    });
+  }
+});
+
+/* 10. CPU vs GPU */
+const PIX = (() => { const a = []; for (let j = 0; j < 12; j++) for (let i = 0; i < 16; i++){ const x = (i + .5) / 16, y = (j + .5) / 12; const d = Math.hypot((x - .45) * 1.33, y - .42); a.push(Math.pow(clamp(1 - d / .62), 1.6)); } return a; })();
+SCENES.push({
+  title: 'CPU and GPU',
+  text: 'A CPU has a few large cores, each built to rush through one complicated sequence of instructions. A GPU has thousands of small cores (200 are drawn here) that run the same instruction on different data at the same moment. Coloring the pixels of an image is that kind of work.',
+  dur: 7,
+  draw(c, t){
+    const start = .8, cpuStep = .16, gpuStep = .6;
+    const cpuSteps = Math.floor(clamp((t - start) / cpuStep, 0, 24)), gpuSteps = t > start + gpuStep ? 1 : 0;
+    const cpuBusy = t > start && cpuSteps < 24, gpuBusy = t > start && !gpuSteps;
+    // dies
+    box(c, 40, 40, 240, 160, { fill: C.si, stroke: C.si2 });
+    for (let k = 0; k < 8; k++){
+      const x = 52 + (k % 4) * 56, y = 52 + Math.floor(k / 4) * 56;
+      box(c, x, y, 48, 48, { r: 4, fill: cpuBusy ? mix(C.panel, C.amber, .55 + .25 * Math.sin(t * 20 + k)) : C.panel, stroke: cpuBusy ? C.amber : C.ink3 });
+    }
+    box(c, 52, 166, 216, 24, { r: 3, fill: '#20272f', stroke: C.si2 }); txt(c, 'cache', 160, 178, { size: 16, color: C.ink3 });
+    box(c, 320, 40, 240, 160, { fill: C.si, stroke: C.si2 });
+    c.save();
+    for (let j = 0; j < 10; j++) for (let i = 0; i < 20; i++){
+      c.fillStyle = gpuBusy ? mix(C.panel, C.amber, .55 + .25 * Math.sin(t * 20 + i + j)) : '#2a323c';
+      c.fillRect(331 + i * 11, 50 + j * 14.2, 8.5, 11);
+    }
+    c.restore();
+    txt(c, 'CPU: 8 big cores', 160, 218, { color: C.ink }); txt(c, 'GPU: many small cores', 440, 218, { color: C.ink });
+    // images
+    const done = [cpuSteps * 8, gpuSteps ? 192 : 0];
+    [[48, done[0]], [328, done[1]]].forEach(([x0, n]) => {
+      for (let k = 0; k < 192; k++){
+        const i = k % 16, j = Math.floor(k / 16), x = x0 + i * 14, y = 240 + j * 14;
+        c.fillStyle = k < n ? mix('#20262d', C.amber, PIX[k]) : '#1c2127';
+        if (k < n && PIX[k] > .9) c.fillStyle = mix(C.amber, C.hot, (PIX[k] - .9) * 10);
+        c.fillRect(x, y, 13, 13);
+      }
+    });
+    txt(c, `${cpuSteps} of 24 steps`, 160, 430, { size: 18, color: cpuSteps === 24 ? C.amber : C.ink2 });
+    txt(c, `${gpuSteps} of 1 step`, 440, 430, { size: 18, color: gpuSteps ? C.amber : C.ink2 });
+    txt(c, '8 pixels per step', 160, 456, { size: 16, color: C.ink3 }); txt(c, '192 pixels in one step', 440, 456, { size: 16, color: C.ink3 });
+  }
+});
+
+/* 11. matrix multiply */
+const MA = [[2, 0, 1, 3], [1, 2, 0, 1], [0, 1, 3, 2], [3, 1, 1, 0]];
+const MB = [[1, 0, 2, 1], [3, 1, 0, 2], [2, 2, 1, 0], [0, 1, 3, 1]];
+const MC = MA.map(r => MB[0].map((_, j) => r.reduce((s, v, k) => s + v * MB[k][j], 0)));
+SCENES.push({
+  title: 'Why AI runs on GPUs',
+  text: 'A neural network spends most of its time multiplying grids of numbers. Each cell of the result is a row times a column: multiply the pairs, then add. No cell waits on any other cell, so a GPU can work out all of them at once. Real models do this with grids thousands of cells across.',
+  dur: 8.5,
+  draw(c, t){
+    const S = 34, ax = 60, ay = 200, bx = 236, by = 50, cx = 236, cy = 200;
+    const seq = [[0, 0], [0, 1], [0, 2]];
+    const k = t < .6 ? -1 : Math.min(3, Math.floor((t - .6) / 1.4));
+    const all = t > 4.8, allF = ease(seg(t, 4.8, 5.2));
+    const focus = !all && k >= 0 && k < 3 ? seq[k] : null;
+    const shown = (i, j) => all ? true : seq.slice(0, Math.max(0, k + (focus && (t - .6 - k * 1.4) > 1 ? 1 : 0))).some(([a, b]) => a === i && b === j);
+    function grid(x0, y0, M, hi){
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++){
+        const h = hi(i, j);
+        c.fillStyle = h ? 'rgba(255,181,71,.2)' : C.panel; c.fillRect(x0 + j * S + 1, y0 + i * S + 1, S - 2, S - 2);
+        if (h){ c.save(); c.strokeStyle = 'rgba(255,181,71,.7)'; c.lineWidth = 1.2; c.strokeRect(x0 + j * S + 1.5, y0 + i * S + 1.5, S - 3, S - 3); c.restore(); }
+        if (M) txt(c, String(M[i][j]), x0 + j * S + S/2, y0 + i * S + S/2 + 1, { size: 17, color: h ? C.amber : C.ink });
+      }
+    }
+    grid(ax, ay, MA, (i) => focus ? i === focus[0] : all && allF < 1 && allF > 0);
+    grid(bx, by, MB, (i, j) => focus ? j === focus[1] : all && allF < 1 && allF > 0);
+    // result
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++){
+      const x = cx + j * S, y = cy + i * S, isF = focus && focus[0] === i && focus[1] === j, sh = shown(i, j);
+      c.fillStyle = isF ? 'rgba(255,181,71,.25)' : sh ? (all ? mix(C.panel, C.amber, .18 + .5 * (1 - allF)) : 'rgba(255,181,71,.12)') : C.panel;
+      c.fillRect(x + 1, y + 1, S - 2, S - 2);
+      if (isF){ c.save(); c.strokeStyle = C.amber; c.lineWidth = 2; c.strokeRect(x + 2, y + 2, S - 4, S - 4); c.restore(); }
+      if (sh) txt(c, String(MC[i][j]), x + S/2, y + S/2 + 1, { size: 17, w: 600, color: all && allF < 1 ? C.bg : C.amber });
+    }
+    txt(c, 'A', ax + 2 * S, ay - 16, { color: C.ink }); txt(c, 'B', bx + 4 * S + 16, by + 2 * S, { color: C.ink, align: 'left' });
+    txt(c, 'A × B', cx + 2 * S, cy + 4 * S + 22, { color: C.ink });
+    // working
+    if (focus){
+      const [i, j] = focus, pr = MA[i].map((v, q) => `${v}×${MB[q][j]}`);
+      const f = seg(t - .6 - k * 1.4, .1, 1);
+      txt(c, `row ${i + 1} · column ${j + 1}`, 392, 220, { align: 'left', size: 15 });
+      if (f > .1) txt(c, `${pr[0]} + ${pr[1]}`, 392, 256, { align: 'left', color: C.ink });
+      if (f > .4) txt(c, `+ ${pr[2]} + ${pr[3]}`, 392, 284, { align: 'left', color: C.ink });
+      if (f > .75) txt(c, `= ${MC[i][j]}`, 392, 324, { align: 'left', font: DISP, size: 30, w: 800, color: C.amber });
+    } else if (all){
+      txt(c, 'all 16 cells', 392, 250, { align: 'left', font: DISP, size: 26, w: 800, color: C.amber });
+      txt(c, 'in one step', 392, 282, { align: 'left', color: C.ink });
+    }
+    const msg = all ? 'GPU: every cell at the same time' : k >= 0 ? `one at a time: cell ${Math.min(3, k + 1)} of 16` : 'multiply A by B';
+    txt(c, msg, 300, 436, { size: 18, color: all ? C.amber : C.ink2 });
+  }
+});
+
+/* 12. lithography */
+const FIELDS = (() => { const R = 140, s = R / 150, fw = 26 * s, fh = 33 * s, out = []; const nx = 13, ny = 11;
+  for (let j = 0; j < ny; j++){ const row = [];
+    for (let i = 0; i < nx; i++){ const x = (i - nx / 2) * fw, y = (j - ny / 2) * fh; if (Math.hypot(x + fw / 2, y + fh / 2) < R - 6) row.push({ x, y, w: fw, h: fh, i }); }
+    if (j % 2) row.reverse(); out.push(...row); }
+  return out; })();
+SCENES.push({
+  title: 'Printing a chip',
+  text: 'More cores need more transistors, and transistors are printed onto silicon wafers with light. A scanner projects the pattern on a plate called a reticle onto the wafer at a quarter of its size, one rectangle at a time. Each chip cut from the wafer is called a die. No die can be larger than one rectangle, about 26 × 33 mm. That is the reticle limit.',
+  dur: 9,
+  draw(c, t){
+    const start = .7, per = .075, nDone = Math.floor(clamp((t - start) / per, 0, FIELDS.length));
+    const active = t > start && nDone < FIELDS.length;
+    const flash = active ? (1 - ((t - start) / per) % 1) : 0;
+    const curF = FIELDS[Math.min(nDone, FIELDS.length - 1)];
+    // side view
+    const X = 120, off = active ? (curF.i - 6) * 3 : 0;
+    box(c, X - 32, 50, 64, 30, { r: 4, fill: mix(C.panel, C.amber, .35 + .6 * flash), stroke: C.amber });
+    txt(c, 'light source', X + 42, 65, { align: 'left', size: 16 });
+    c.save(); c.globalAlpha = .12 + .4 * flash; c.fillStyle = C.amber;
+    c.beginPath(); c.moveTo(X - 14, 84); c.lineTo(X + 14, 84); c.lineTo(X + 58, 140); c.lineTo(X - 58, 140); c.fill();
+    c.beginPath(); c.moveTo(X - 58, 150); c.lineTo(X + 58, 150); c.lineTo(X + 62, 214); c.lineTo(X - 62, 214); c.fill();
+    c.beginPath(); c.moveTo(X - 62, 228); c.lineTo(X + 62, 228); c.lineTo(X + 13, 318); c.lineTo(X - 13, 318); c.fill();
+    c.restore();
+    c.save(); c.fillStyle = '#c9ccd1'; c.fillRect(X - 66, 140, 132, 10); c.fillStyle = C.bg;
+    for (let i = 0; i < 9; i++) c.fillRect(X - 58 + i * 13, 140, 6, 10); c.restore();
+    txt(c, 'reticle', X + 76, 145, { align: 'left', size: 16 });
+    c.save(); c.beginPath(); c.ellipse(X, 221, 66, 10, 0, 0, TAU); c.fillStyle = 'rgba(160,200,230,.25)'; c.fill(); c.strokeStyle = '#8fb3cc'; c.lineWidth = 1.5; c.stroke(); c.restore();
+    txt(c, 'optics', X + 76, 212, { align: 'left', size: 16 }); txt(c, 'shrinks 4×', X + 76, 234, { align: 'left', size: 16, color: C.ink3 });
+    box(c, X - 90 + off, 318, 180, 12, { r: 2, fill: '#3a4450', stroke: '#4a5662' });
+    txt(c, 'wafer', X, 352, { size: 16 });
+    // top view
+    const wx = 440, wy = 245, R = 140;
+    c.save(); c.beginPath(); c.arc(wx, wy, R, 0, TAU); c.fillStyle = '#20262e'; c.fill(); c.strokeStyle = '#3b4552'; c.lineWidth = 1.5; c.stroke(); c.clip();
+    FIELDS.forEach((f, k) => {
+      const x = wx + f.x, y = wy + f.y;
+      if (k < nDone){
+        c.fillStyle = 'rgba(255,181,71,.22)'; c.fillRect(x + .6, y + .6, f.w - 1.2, f.h - 1.2);
+        c.fillStyle = 'rgba(255,181,71,.38)'; for (let q = 0; q < 4; q++) c.fillRect(x + 3, y + 4 + q * 7, f.w - 6, 1.2);
+      } else { c.strokeStyle = 'rgba(255,255,255,.05)'; c.lineWidth = 1; c.strokeRect(x + .5, y + .5, f.w - 1, f.h - 1); }
+    });
+    if (active){ c.fillStyle = `rgba(255,236,200,${.5 + .5 * flash})`; c.shadowColor = C.amber; c.shadowBlur = 16; c.fillRect(wx + curF.x, wy + curF.y, curF.w, curF.h); }
+    c.restore();
+    txt(c, '300 mm wafer', wx, 88, { size: 16 });
+    txt(c, 'each rectangle is one exposure', wx, 412, { size: 16, color: C.ink });
+    txt(c, '26 × 33 mm, drawn to scale', wx, 436, { size: 16, color: C.amber });
+  }
+});
+
+/* 13. yield */
+const DEFECTS = (() => { const r = rng(42), a = []; for (let i = 0; i < 36; i++){ const ang = r() * TAU, rad = 144 * Math.sqrt(r()); a.push([Math.cos(ang) * rad, Math.sin(ang) * rad]); } return a; })();
+function dieGrid(wmm, hmm){ const s = 130 / 150, w = wmm * s, h = hmm * s, out = []; const lim = 130 - 2;
+  for (let y = -Math.ceil(150 / hmm) * h; y < 130; y += h) for (let x = -Math.ceil(150 / wmm) * w; x < 130; x += w){
+    if ([[x, y], [x + w, y], [x, y + h], [x + w, y + h]].every(([px, py]) => Math.hypot(px, py) < lim)) out.push({ x, y, w, h });
+  } return out; }
+const SMALL = dieGrid(13, 16.5), BIG = dieGrid(26, 33);
+SCENES.push({
+  title: 'Why bigger is riskier',
+  text: 'Every wafer picks up a few random flaws, and one flaw usually ruins the die it lands on. The same flaws land on both wafers here. Small dies lose about one in ten. Dies at the reticle limit lose closer to four in ten, which makes giant chips expensive long before they reach the limit.',
+  dur: 7.5,
+  draw(c, t){
+    const nd = Math.floor(clamp((t - .8) / .11, 0, DEFECTS.length));
+    const scale = 130 / 144;
+    [[152, SMALL, 'small dies'], [448, BIG, 'reticle-size dies']].forEach(([cx, dies, name]) => {
+      const cy = 236; let good = 0;
+      c.save(); c.beginPath(); c.arc(cx, cy, 130, 0, TAU); c.fillStyle = '#1d232b'; c.fill(); c.strokeStyle = '#3b4552'; c.lineWidth = 1.5; c.stroke();
+      dies.forEach(d => {
+        const hit = DEFECTS.slice(0, nd).some(([x, y]) => { const X = x * scale, Y = y * scale; return X >= d.x && X < d.x + d.w && Y >= d.y && Y < d.y + d.h; });
+        if (!hit) good++;
+        c.fillStyle = hit ? '#4a2422' : 'rgba(255,181,71,.3)';
+        c.fillRect(cx + d.x + .7, cy + d.y + .7, d.w - 1.4, d.h - 1.4);
+      });
+      c.fillStyle = '#ff8a7f'; c.shadowColor = C.red; c.shadowBlur = 8;
+      DEFECTS.slice(0, nd).forEach(([x, y], k) => { const age = clamp((t - .8 - k * .11) / .25); c.beginPath(); c.arc(cx + x * scale, cy + y * scale, 2.6 + 4 * (1 - age), 0, TAU); c.fill(); });
+      c.restore();
+      txt(c, name, cx, 82, { color: C.ink });
+      txt(c, `${good} of ${dies.length} good`, cx, 398, { size: 17 });
+      txt(c, `${Math.round(100 * good / dies.length)}%`, cx, 436, { font: DISP, size: 32, w: 800, color: C.amber });
+    });
+  }
+});
+
+/* 14. Blackwell */
+SCENES.push({
+  title: 'Blackwell',
+  text: 'Nvidia wanted more transistors than one exposure can print, so Blackwell uses two dies, each as large as the reticle allows. Each die is tested before packaging, so a flaw costs one die instead of a whole GPU. A link called NV-HBI joins them at 10 terabytes per second, fast enough that software sees one GPU with 208 billion transistors. Each one is the switch from step one.',
+  dur: 13,
+  draw(c, t){
+    const fadeOut = 1 - ease(seg(t, 7.6, 8.4));
+    if (fadeOut > 0){
+      c.save(); c.globalAlpha *= fadeOut;
+      const off = 64 * (1 - ease(seg(t, .3, 1.8)));
+      const bridge = ease(seg(t, 1.9, 2.5));
+      box(c, 58, 96, 484, 240, { r: 10, fill: '#171c22', stroke: '#2b333d' });
+      [[145 - off, -1], [305 + off, 1]].forEach(([x, side], d) => {
+        // HBM stacks on the outer edge
+        const hx = side < 0 ? x - 70 : x + 165;
+        for (let q = 0; q < 4; q++){ box(c, hx, 124 + q * 47, 55, 40, { r: 4, fill: '#252c35', stroke: '#3a4450' }); txt(c, 'HBM', hx + 27.5, 144 + q * 47, { size: 16, color: C.ink3 }); }
+        box(c, x, 120, 150, 190, { r: 3, fill: C.si, stroke: '#3e4a58' });
+        c.save(); c.strokeStyle = 'rgba(255,255,255,.05)'; c.lineWidth = 1;
+        for (let gx = 1; gx < 10; gx++){ c.beginPath(); c.moveTo(x + gx * 15, 124); c.lineTo(x + gx * 15, 306); c.stroke(); }
+        for (let gy = 1; gy < 12; gy++){ c.beginPath(); c.moveTo(x + 4, 120 + gy * 15.8); c.lineTo(x + 146, 120 + gy * 15.8); c.stroke(); }
+        c.restore();
+        txt(c, `die ${d + 1}`, x + 75, 196, { font: DISP, size: 22, w: 800, color: C.ink });
+        txt(c, '104 billion', x + 75, 226, { size: 16, color: C.ink2 });
+        txt(c, 'transistors', x + 75, 248, { size: 16, color: C.ink2 });
+      });
+      if (bridge > 0){
+        c.save(); c.globalAlpha *= bridge;
+        for (let y = 130, r = 0; y <= 300; y += 10, r++){
+          wire(c, [[r % 2 ? 315 : 285, y], [r % 2 ? 285 : 315, y]], 1, t, { w: 2.2, speed: 50 });
+        }
+        c.restore();
+        txt(c, 'NV-HBI  10 TB/s', 300, 70, { size: 18, w: 600, color: C.amber, alpha: bridge });
+        line(c, [[300, 82], [300, 118]], `rgba(255,181,71,${.6 * bridge})`, 1.5);
+      }
+      const one = ease(seg(t, 3.6, 4.3));
+      if (one > 0){
+        c.save(); c.globalAlpha *= one; rr(c, 136, 111, 328, 208, 8); c.setLineDash([6, 6]); c.lineDashOffset = -t * 10; c.strokeStyle = C.ink; c.lineWidth = 1.5; c.stroke(); c.restore();
+        txt(c, 'software sees one GPU', 300, 380, { font: DISP, size: 24, w: 800, color: C.ink, alpha: one });
+        txt(c, '208 billion transistors', 300, 416, { size: 18, color: C.amber, alpha: one });
+      }
+      c.restore();
+    }
+    const back = ease(seg(t, 8.4, 9.2));
+    if (back > 0){
+      c.save(); c.globalAlpha *= back;
+      const close = Math.sin((t - 8.4) * 5) > 0 ? 1 : 0;
+      c.save(); c.translate(135, 40); c.scale(.55, .55);
+      battery(c, 100, 240, close, t);
+      wire(c, [[100, 210], [100, 120], [250, 120]], close, t);
+      wire(c, [[340, 120], [500, 120], [500, 216]], close, t);
+      wire(c, [[500, 264], [500, 360], [100, 360], [100, 270]], close, t);
+      lever(c, 250, 120, 90, close ? 0 : -.5, close, t);
+      lamp(c, 500, 240, close);
+      c.restore();
+      txt(c, '× 208,000,000,000', 300, 318, { font: DISP, size: 38, w: 800, color: C.amber, glow: 10 });
+      txt(c, 'in one Blackwell GPU', 300, 362, { size: 17 });
+      c.restore();
+    }
+  }
+});
+
+/* ---------- player ---------- */
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+const track = $('track');
+SCENES.forEach((s, i) => { const b = document.createElement('button'); b.className = 'seg'; b.setAttribute('aria-label', `Step ${i + 1}: ${s.title}`); b.innerHTML = '<i><b></b></i>'; b.onclick = () => go(i); track.appendChild(b); });
+const fills = [...track.querySelectorAll('b')], segs = [...track.querySelectorAll('.seg')];
+let idx = 0, t = 0, playing = true, last = null;
+
+function resize(){ const w = cv.getBoundingClientRect().width, d = Math.min(2.5, window.devicePixelRatio || 1); cv.width = Math.round(w * d); cv.height = Math.round(w * .8 * d); }
+function setText(){
+  const s = SCENES[idx];
+  $('num').textContent = `${String(idx + 1).padStart(2, '0')} / ${SCENES.length}`;
+  $('title').textContent = s.title; $('cap').textContent = s.text;
+  for (const el of [$('title'), $('cap')]){ el.classList.remove('fade'); void el.offsetWidth; el.classList.add('fade'); }
+  segs.forEach((b, i) => b.toggleAttribute('aria-current', false) || (i === idx && b.setAttribute('aria-current', 'step')));
+}
+const LEN = SCENES.map(s => Math.max(s.dur, s.text.split(' ').length * .3 + 2));
+function go(i){ idx = clamp(i, 0, SCENES.length - 1); t = 0; setText(); setBtn(); }
+function setBtn(){
+  $('playLabel').textContent = playing ? 'Pause' : (idx === SCENES.length - 1 && t >= LEN[idx] ? 'Replay' : 'Play');
+  $('play').setAttribute('aria-label', $('playLabel').textContent);
+  $('playIcon').innerHTML = playing ? '<path d="M4 2h3v12H4zM9 2h3v12H9z"/>' : '<path d="M4 2l10 6-10 6z"/>';
+}
+function toggle(){
+  if (!playing && idx === SCENES.length - 1 && t >= LEN[idx]){ go(0); playing = true; setBtn(); return; }
+  playing = !playing; setBtn();
+}
+function draw(){
+  const k = cv.width / W; ctx.setTransform(k, 0, 0, k, 0, 0);
+  ctx.globalAlpha = 1; ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,255,255,.035)';
+  for (let y = 10; y < H; y += 20) for (let x = 10; x < W; x += 20) ctx.fillRect(x - .75, y - .75, 1.5, 1.5);
+  const s = SCENES[idx];
+  const st = idx === SCENES.length - 1 ? Math.min(t, s.dur) : t % s.dur;
+  ctx.save(); ctx.globalAlpha = ease(seg(st, 0, .35)); s.draw.call(s, ctx, st); ctx.restore();
+  if (!playing){ ctx.save(); ctx.fillStyle = 'rgba(235,231,223,.55)'; ctx.fillRect(566, 16, 6, 20); ctx.fillRect(578, 16, 6, 20); ctx.restore(); }
+}
+function frame(ts){
+  if (last == null) last = ts;
+  const dt = Math.min(.05, (ts - last) / 1000); last = ts;
+  if (playing){
+    t += dt;
+    if (t >= LEN[idx]){
+      if (idx < SCENES.length - 1) go(idx + 1);
+      else { t = LEN[idx]; playing = false; setBtn(); }
+    }
+  }
+  draw();
+  fills.forEach((f, i) => f.style.width = (i < idx ? 100 : i > idx ? 0 : 100 * Math.min(1, t / LEN[idx])) + '%');
+  requestAnimationFrame(frame);
+}
+$('prev').onclick = () => go(t > 1.5 ? idx : idx - 1);
+$('next').onclick = () => { if (idx < SCENES.length - 1) go(idx + 1); };
+$('play').onclick = toggle;
+$('stage').onclick = toggle;
+document.addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) return;
+  if (e.key === 'ArrowRight'){ if (idx < SCENES.length - 1) go(idx + 1); e.preventDefault(); }
+  else if (e.key === 'ArrowLeft'){ go(idx - 1); e.preventDefault(); }
+  else if (e.key === ' '){ toggle(); e.preventDefault(); }
+});
+window.addEventListener('resize', resize);
+window.__seek = (i, tm) => { idx = i; t = tm; playing = false; setText(); setBtn(); draw(); };
+resize(); setText(); setBtn(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
