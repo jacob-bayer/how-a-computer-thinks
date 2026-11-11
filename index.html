@@ -221,12 +221,15 @@ function wheelTex(labels, r, w){
 function wheel(labels, r, w, rimMat = MAT.wood){
   const g = new THREE.CylinderGeometry(r, r, w, 72, 1); g.rotateZ(PI / 2);
   const side = new THREE.MeshStandardMaterial({ map: wheelTex(labels, r, w), roughness: .5 });
-  const m = mk(g, [side, rimMat, rimMat]); m.userData.N = labels.length; return m;
+  const m = mk(g, [side, rimMat, rimMat]); m.userData.N = labels.length; m.userData.w = w;
+  m.add(rodX(w + .06, Math.min(.16, r * .3), MAT.brass, 0, 0, 0)); return m;
 }
 const setWheel = (w, v) => { w.rotation.x = TAU * (v + .5) / w.userData.N; };
-function frame(xc, len, y, r, N){
-  const g = new THREE.Group(), dy = r * Math.sin(PI / N) * 1.02, z = r * Math.cos(PI / N) + .05;
-  g.add(box(len, .035, .05, MAT.brass, xc, y + dy, z)); g.add(box(len, .035, .05, MAT.brass, xc, y - dy, z)); return g;
+function frame(x0, x1, y, r, N){
+  const g = new THREE.Group(), dy = r * Math.sin(PI / N) * 1.02, z = r * Math.cos(PI / N) + .05, xc = (x0 + x1) / 2;
+  [dy, -dy].forEach(d => g.add(box(x1 - x0, .035, .05, MAT.brass, xc, y + d, z)));
+  [x0, x1].forEach(x => g.add(box(.06, 2 * dy + .12, z - .2, MAT.woodDark, x, y, (z + .3) / 2)));
+  return g;
 }
 function gear(teeth, ro, ri, th, mat = MAT.brass){
   const s = new THREE.Shape(), st = TAU / teeth;
@@ -279,14 +282,121 @@ function placeLabels(sc, t){
 function hideLabels(sc){ for (const L of sc.labels || []) L.el.style.display = 'none'; }
 const H_ = s => `<span class="hot">${s}</span>`, D_ = s => `<span class="dim">${s}</span>`;
 
-/* ---------- binary wheel rows (shared by steps 3, 4, 7) ---------- */
-const BIN = ['0', '1', '0', '1'];
-const XS4 = [1.05, .35, -.35, -1.05];
-function binaryRow(g, y, r = .5, w = .5){
-  const ws = XS4.map(x => { const m = wheel(BIN, r, w); m.position.set(x, y, 0); g.add(m); return m; });
-  g.add(frame(0, 2.75, y, r, 4));
-  const pins = ws.map((m, i) => { const pm = glowing(MAT.brass); const p = rodX(.14, .05, pm, -w / 2 - .09, r + .04, 0); m.add(p); return pm; });
-  return { ws, pins };
+/* ---------- linkages: a driven part takes its angle from the part that pushes it ---------- */
+/* A hand on a crank speeds up, holds a pace and slows to a stop. trapInv gives the moment a phase was reached. */
+const trap = (x, e = .15) => { x = clamp(x); const q = 2 * e * (1 - e); return x < e ? x * x / q : x > 1 - e ? 1 - (1 - x) * (1 - x) / q : (x - e / 2) / (1 - e); };
+const trapInv = (y, e = .15) => { y = clamp(y); const q = 2 * e * (1 - e), a = e / (2 * (1 - e)); return y < a ? Math.sqrt(q * y) : y > 1 - a ? 1 - Math.sqrt(q * (1 - y)) : y * (1 - e) + e / 2; };
+function cranking(t, t0, T, turns){ const e = Math.min(.25, .4 / turns); return { c: turns * trap((t - t0) / T, e), at: c => t0 + T * trapInv(c / turns, e) }; }
+/* A sprung part let go at s = 0: it flies back to its stop and bounces twice. */
+const settle = s => s <= 0 ? 1 : Math.exp(-s * 16) * Math.abs(Math.cos(s * 30));
+
+/* One pin on a driver shaft, a slotted wheel with N slots on the shaft above, centres d apart. k is pin radius / d.
+   k = sin(PI/N) is a Geneva drive: the pin enters the slot along the slot, so the wheel starts and stops gently.
+   A larger k gives a shorter, harder kick. step() is how far through one step the wheel is at driver phase u,
+   where u0 is the phase at which the pin sits on the line between the two shafts. */
+function pinDrive(N, k){
+  const b = PI / N; k = k || Math.sin(b);
+  const lim = Math.asin(Math.min(1, Math.sin(b) / k)) - b;
+  return { N, k, lim, R: Math.hypot(k * Math.sin(lim), 1 - k * Math.cos(lim)),
+    step(u, u0 = .5){ const th = (u - u0) * TAU; return th <= -lim ? 0 : th >= lim ? 1 : .5 + Math.atan2(k * Math.sin(th), 1 - k * Math.cos(th)) / (TAU / N); } };
+}
+const GEN4 = pinDrive(4);
+/* a disc with N radial slots; phase is the angle of the first slot, measured so that -PI/2 points straight down */
+function slotWheel(N, R, rin, hw, th, phase = -PI / 2, mat = MAT.brass){
+  const s = new THREE.Shape(), st = TAU / N, da = Math.asin(hw / R), n = Math.max(2, Math.round(28 / N));
+  for (let j = 0; j < N; j++){
+    const a = phase + j * st, c = Math.cos(a), sn = Math.sin(a), P = (r, o) => [r * c - o * sn, r * sn + o * c];
+    [P(R * Math.cos(da), -hw), P(rin, -hw), P(rin, hw), P(R * Math.cos(da), hw)].forEach(([x, y], q) => (j === 0 && q === 0) ? s.moveTo(x, y) : s.lineTo(x, y));
+    for (let q = 1; q < n; q++){ const aa = a + da + (st - 2 * da) * q / n; s.lineTo(R * Math.cos(aa), R * Math.sin(aa)); }
+  }
+  s.closePath();
+  const hole = new THREE.Path(); hole.absarc(0, 0, .07, 0, TAU, true); s.holes.push(hole);
+  const geo = new THREE.ExtrudeGeometry(s, { depth: th, bevelEnabled: false, curveSegments: 6 });
+  geo.translate(0, 0, -th / 2); geo.rotateY(PI / 2);
+  return mk(geo, mat);
+}
+/* a disc on the driver shaft with one pin sticking out of its left face */
+function pinDisc(a){
+  const g = new THREE.Group();
+  g.add(rodX(.05, a + .07, MAT.brass, 0, 0, 0)); g.add(rodX(.12, .1, MAT.brass, .03, 0, 0));
+  g.add(rodX(.1, .04, MAT.steel, -.065, a, 0));
+  return g;
+}
+/* Fit a slotted wheel to a digit wheel and hang a pin disc under it. The disc goes in the same group as the wheel. */
+function drive(par, wm, o){
+  const N = wm.userData.N, w = wm.userData.w, d = o.d, pd = pinDrive(N, o.k), a = pd.k * d;
+  const star = slotWheel(N, pd.R * d, d - a - .045, .05, .05); star.position.x = w / 2 + .135; wm.add(star);
+  wm.add(rodX(.11, .13, MAT.brass, w / 2 + .055, 0, 0));
+  const disc = pinDisc(a); disc.position.set(wm.position.x + w / 2 + .215, wm.position.y - d, 0); par.add(disc);
+  return { pd, a, disc, x: disc.position.x, yL: wm.position.y - d, count: c => Math.floor(c) + pd.step(c - Math.floor(c)) };
+}
+function crankShaft(par, x0, xEnd, y){ par.add(axle(x0, xEnd + .1, y)); const cr = crank(); cr.position.set(xEnd, y, 0); par.add(cr); return cr; }
+/* two posts with a brass bearing wherever a shaft passes through */
+function stand(g, xs, h, ys){ xs.forEach(x => { g.add(post(x, h)); ys.forEach(y => g.add(rodX(.3, .11, MAT.brass, x, y, 0))); }); }
+
+/* ---------- a row of wheels on one shaft, with a carry lever in each gap ----------
+   Each wheel has pins on its left face, one for every time its digits wrap. As the wheel wraps, a pin swings the
+   lever hanging in the gap, and the lever's blade pushes a pin on the right face of the next wheel, one step.
+   When the pin slips off the end of the blade a spring throws the lever back. `lag` is the slack before the pin
+   meets the blade, so a run of carries ripples along the row instead of moving as one piece. */
+const BIN = ['0', '1', '0', '1', '0', '1', '0', '1'];
+const XS4 = [1.26, .42, -.42, -1.26];
+function wheelRow(g, o){
+  const { labels, r, w, xs, M, D } = o, N = labels.length, st = TAU / N, n = xs.length, lag = o.lag ?? .15;
+  const rp = r - .06, gap = Math.abs(xs[0] - xs[1]) - w, dl = .06 / rp;
+  const G = new THREE.Group(); G.position.y = o.y; g.add(G);
+  const psi = a => Math.atan2(rp * Math.sin(a), D - rp * Math.cos(a));
+  const aRest = psi((lag - .5) * st), aEnd = psi(.5 * st), L = Math.hypot(rp * Math.sin(st / 2), D - rp * Math.cos(st / 2)) + .04;
+  const pinG = new THREE.CylinderGeometry(.035, .035, .09, 12); pinG.rotateZ(PI / 2);
+  const ws = [], pins = [], levers = [];
+  xs.forEach((x, i) => {
+    const m = wheel(labels, r, w); m.position.x = x; G.add(m); ws.push(m);
+    const pm = glowing(MAT.brass); pins.push(pm);
+    if (i < n - 1 || o.txAll) for (let j = 0; j < N / M; j++){ const b = -dl + j * st * M; m.add(mk(pinG, pm, -w / 2 - .045, rp * Math.cos(b), rp * Math.sin(b))); }
+    if (i > 0) for (let k = 0; k < N; k++){ const b = (lag - 1) * st + dl + k * st; m.add(mk(pinG, MAT.steel, w / 2 + .045, rp * Math.cos(b), rp * Math.sin(b))); }
+    if (i < n - 1){
+      const lm = glowing(MAT.brass), lv = new THREE.Group(); lv.position.set(x - w / 2 - gap / 2, D, 0);
+      lv.add(box(gap - .05, L, .04, lm, 0, -L / 2, 0)); lv.add(rodX(gap - .02, .075, MAT.brass, 0, 0, 0));
+      lv.m = lm; G.add(lv); levers.push(lv);
+    }
+  });
+  const row = { G, ws, pins, levers, M, D, pushing: false,
+    /* base: whole steps each wheel has taken. evs: strokes in progress or just finished, each { i: wheel struck,
+       L: how many carries follow, p: 0..1 through the stroke, since: seconds since it ended }. */
+    set(base, evs){
+      const v = base.slice(), lev = levers.map(() => ({ a: aRest, hot: 0 }));
+      for (const e of evs){
+        let f = e.p;
+        if (e.i > 0 && !e.quiet && f < 1) lev[e.i - 1].a += .12 * Math.sin(PI * seg(f, .7, 1));   // the next pin clicks past the blade
+        for (let m = 0; m <= e.L && e.i + m < n; m++){
+          const j = e.i + m; v[j] += f;
+          if (m < e.L && j < n - 1){
+            if (e.p >= 1) lev[j].a = aRest + (aEnd - aRest) * settle(e.since);
+            else if (f > lag){ lev[j].a = psi((f - .5) * st); lev[j].hot = 1; }
+          }
+          f = clamp((f - lag) / (1 - lag));
+        }
+      }
+      ws.forEach((m, j) => setWheel(m, v[j]));
+      levers.forEach((lv, j) => { lv.rotation.x = -lev[j].a; glow(lv.m, lev[j].hot * .6); glow(pins[j], lev[j].hot); });
+      row.pushing = lev.some(l => l.hot);
+    } };
+  return row;
+}
+/* a row counting up from `start` as its first wheel is cranked: this turn's stroke, plus the last one for the lever's bounce */
+function counting(row, dr, run, t, start, total){
+  const c = run.c, n = Math.min(total, Math.floor(c)), end = .5 + dr.pd.lim / TAU, evs = [];
+  const chain = v => { let L = 0; while (L < row.ws.length - 1 && v % row.M === row.M - 1){ L++; v = Math.floor(v / row.M); } return L; };
+  if (n >= 1) evs.push({ i: 0, L: chain(start + n - 1), p: 1, since: t - run.at(n - 1 + end) });
+  if (n < total) evs.push({ i: 0, L: chain(start + n), p: dr.pd.step(c - n), since: 0 });
+  const b = start + Math.max(0, n - 1);
+  row.set(row.ws.map((_, j) => Math.floor(b / row.M ** j)), evs);
+}
+/* adding b to a row of binary wheels, one wheel at a time from the right: which wheels get struck, and the carries each sets off */
+function planAdd(steps, b){
+  const s = steps.slice(), evs = [], n = s.length;
+  for (let i = 0; i < n; i++){ if (!bitAt(b, i)) continue; let L = 0, j = i; for (;;){ const was = s[j] & 1; s[j]++; if (!was || j === n - 1) break; j++; L++; } evs.push({ i, L }); }
+  return { start: steps.slice(), evs, end: s };
 }
 
 /* =================================================================
@@ -295,36 +405,24 @@ function binaryRow(g, y, r = .5, w = .5){
 const SCENES = [];
 const DIG10 = '0123456789'.split('');
 
-/* crank on a lower shaft; one pin per turn nudges a gear on the wheel shaft */
-function drive(g, xg, yTop, xEnd, teeth, gr){
-  const yL = yTop - gr - .3;
-  g.add(axle(xg - .12, xEnd + .1, yL));
-  const gearM = gear(teeth, gr, gr - .1, .07); gearM.position.set(xg, yTop, 0); g.add(gearM);
-  const disc = new THREE.Group(); disc.position.set(xg, yL, 0);
-  disc.add(rodX(.07, .2, MAT.brass, 0, 0, 0)); disc.add(rodX(.2, .045, MAT.steel, 0, .19, 0));
-  g.add(disc);
-  const cr = crank(); cr.position.set(xEnd, yL, 0); g.add(cr);
-  return { gearM, disc, cr, yL };
-}
-function setDrive(d, turns, wheelMesh){ const a = -TAU * turns; /* meshed shafts turn opposite ways */ d.disc.rotation.x = a; d.cr.rotation.x = a; if (wheelMesh) d.gearM.rotation.x = wheelMesh.rotation.x; }
-
 /* 1 */
 SCENES.push({
   title: 'A number is a position',
   text: 'Start with a wooden wheel printed with the digits 0 to 9. Each turn of the crank swings a pin past a gear on the wheel’s shaft and pushes the wheel forward one digit. Where the wheel points is the number. After 9 it comes back around to 0, and the ten is lost.',
   dur: 12, cam: [[3.3, 2.5, 5.2], [.35, .95, 0]],
   build(g){
-    g.add(board(3.6, 2.6)); g.add(post(-1.35, 1.25)); g.add(post(1.35, 1.25)); g.add(axle(-1.6, 1.6, 1.25));
+    g.add(board(3.6, 2.6)); stand(g, [-1.35, 1.35], 1.25, [1.25, .4]); g.add(axle(-1.6, 1.6, 1.25));
     this.w = wheel(DIG10, .9, .8); this.w.position.set(0, 1.25, 0); g.add(this.w);
-    g.add(frame(0, 1.0, 1.25, .9, 10));
-    this.d = drive(g, .5, 1.25, 2.05, 10, .55);
-    lab(this, 'crank', [2.3, 1.25, 0]); lab(this, 'pin', [.5, .1, .45]);
+    g.add(frame(-1.22, 1.22, 1.25, .9, 10));
+    this.dr = drive(g, this.w, { d: .85 });
+    this.cr = crankShaft(g, -1.6, 2.05, this.dr.yL);
+    lab(this, 'crank', [.25, .82, 0], { obj: this.cr }); lab(this, 'pin', [.12, this.dr.a + .2, 0], { obj: this.dr.disc });
   },
   update(t){
-    const tt = Math.max(0, t - .6), n = Math.min(10, Math.floor(tt)), f = n >= 10 ? 0 : tt % 1;
-    const v = n + ease(seg(f, .55, .95)); setWheel(this.w, v);
-    setDrive(this.d, Math.min(tt, 10) - .75, this.w);
-    const turns = n + (f > .75 ? 1 : 0), rd = turns % 10;
+    const c = cranking(t, .6, 10, 10).c;
+    setWheel(this.w, this.dr.count(c));
+    this.dr.disc.rotation.x = this.cr.rotation.x = -TAU * (c - .5);
+    const turns = Math.round(c), rd = turns % 10;
     readout(`turns of the crank  ${turns}\nwheel reads        ${H_(rd)}\n${turns >= 10 ? D_('the ten is lost') : D_(' ')}`);
   }
 });
@@ -332,30 +430,24 @@ SCENES.push({
 /* 2 */
 SCENES.push({
   title: 'Carrying the one',
-  text: 'Add a second wheel for the tens. A pin on the ones wheel nudges the tens wheel once per lap, so each time the ones roll from 9 back to 0, the tens move up one. The mechanical calculators of the 1600s, such as Schickard’s and Pascal’s, were built around this carry.',
-  dur: 15, cam: [[3.1, 2.4, 5.0], [.3, .95, 0]],
+  text: 'Add a second wheel for the tens. Once per lap, a pin on the ones wheel swings a lever, and the lever pushes the tens wheel forward one digit. So each time the ones roll from 9 back to 0, the tens move up one. The mechanical calculators of the 1600s, such as Schickard’s and Pascal’s, were built around this carry.',
+  dur: 15, cam: [[3.2, 2.7, 5.5], [.3, 1.2, 0]],
   build(g){
-    g.add(board(3.5, 2.6)); g.add(post(-1.3, 1.2)); g.add(post(1.3, 1.2)); g.add(axle(-1.55, 1.5, 1.2));
-    this.ones = wheel(DIG10, .8, .66); this.ones.position.set(.42, 1.2, 0); g.add(this.ones);
-    this.tens = wheel(DIG10, .8, .66); this.tens.position.set(-.42, 1.2, 0); g.add(this.tens);
-    this.pm = glowing(MAT.brass);
-    this.ones.add(rodX(.16, .055, this.pm, -.42, .85, 0));
-    g.add(frame(0, 1.75, 1.2, .8, 10));
-    this.d = drive(g, .82, 1.2, 2.0, 10, .5);
-    lab(this, 'tens', [-.42, 2.2, 0]); lab(this, 'ones', [.42, 2.2, 0]);
-    lab(this, 'carry pin', [0, 2.4, .2], { when: () => this.carrying, hot: () => true });
+    const yT = 1.2 + .98;
+    g.add(board(3.5, 2.6)); stand(g, [-1.3, 1.3], yT, [1.2, .4, yT]); g.add(axle(-1.55, 1.5, 1.2)); g.add(rodX(2.7, .045, MAT.steel, 0, yT, 0));
+    this.row = wheelRow(g, { labels: DIG10, r: .8, w: .62, xs: [.42, -.42], y: 1.2, M: 10, D: .98 });
+    g.add(frame(-1.17, 1.17, 1.2, .8, 10));
+    this.dr = drive(this.row.G, this.row.ws[0], { d: .8 });
+    this.cr = crankShaft(g, -1.55, 2.0, .4);
+    lab(this, 'tens', [-.42, 2.55, 0]); lab(this, 'ones', [.42, 2.55, 0]);
+    lab(this, 'carry lever', [0, 2.95, 0], { when: () => this.row.pushing, hot: () => true });
   },
   update(t){
-    const tt = Math.max(0, t - .6), n = Math.min(13, Math.floor(tt)), f = n >= 13 ? 0 : tt % 1;
-    const base = 6 + n, e = ease(seg(f, .55, .95));
-    setWheel(this.ones, base + e);
-    setDrive(this.d, Math.min(tt, 13) - .75, this.ones);
-    const carry = base % 10 === 9 && n < 13;
-    setWheel(this.tens, Math.floor(base / 10) + (carry ? e : 0));
-    this.carrying = carry && f > .45 && f < .99;
-    glow(this.pm, this.carrying ? 1 : 0);
-    const shown = String(base + (f > .75 ? 1 : 0)).padStart(2, '0');
-    readout(`wheels read  ${H_(shown)}\n${this.carrying ? H_('carry: tens +1') : D_('no carry')}`);
+    const run = cranking(t, .6, 13, 13), c = run.c;
+    counting(this.row, this.dr, run, t, 6, 13);
+    this.dr.disc.rotation.x = this.cr.rotation.x = -TAU * (c - .5);
+    const shown = String(6 + Math.round(c)).padStart(2, '0');
+    readout(`wheels read  ${H_(shown)}\n${this.row.pushing ? H_('carry: tens +1') : D_('no carry')}`);
   }
 });
 
@@ -363,58 +455,88 @@ SCENES.push({
 SCENES.push({
   title: 'Two digits instead of ten',
   text: 'Give each wheel only two digits, 0 and 1. Each wheel now carries every second time it turns, and the row counts in binary. When 0111 becomes 1000, a single turn of the crank sets off three carries in a row. Each wheel is worth twice the one to its right, so the places are 1, 2, 4 and 8.',
-  dur: 16.5, cam: [[3.2, 2.6, 5.6], [.4, .9, 0]],
+  dur: 16.5, cam: [[3.5, 2.9, 6.3], [.35, 1.05, 0]],
   build(g){
-    g.add(board(4.2, 2.4)); g.add(post(-1.6, 1.15)); g.add(post(1.6, 1.15)); g.add(axle(-1.85, 1.85, 1.15));
-    Object.assign(this, binaryRow(g, 1.15));
-    this.d = drive(g, 1.37, 1.15, 2.3, 4, .42);
-    ['1', '2', '4', '8'].forEach((s, i) => lab(this, s, [XS4[i], 1.95, 0]));
+    const yT = 1.15 + .64;
+    g.add(board(4.9, 2.4)); stand(g, [-1.85, 2.0], yT, [1.15, .65, yT]); g.add(axle(-2.05, 2.2, 1.15)); g.add(rodX(4.0, .045, MAT.steel, .075, yT, 0));
+    this.row = wheelRow(g, { labels: BIN, r: .5, w: .44, xs: XS4, y: 1.15, M: 2, D: .64 });
+    g.add(frame(-1.72, 1.87, 1.15, .5, 8));
+    this.dr = drive(this.row.G, this.row.ws[0], { d: .5 });
+    this.cr = crankShaft(g, -2.05, 2.65, .65);
+    ['1', '2', '4', '8'].forEach((s, i) => lab(this, s, [XS4[i], 2.3, 0]));
   },
   update(t){
-    const tt = Math.max(0, t - .6), P = .95, n = Math.min(15, Math.floor(tt / P)), f = n >= 15 ? 0 : (tt % P) / P;
-    this.ws.forEach((w, i) => {
-      const changes = n < 15 && (n + 1) % (1 << i) === 0;
-      const fi = ease(seg(f, .3 + .12 * i, .55 + .12 * i));
-      setWheel(w, Math.floor(n / (1 << i)) + (changes ? fi : 0));
-      const carriesOut = n < 15 && (n + 1) % (1 << (i + 1)) === 0;
-      glow(this.pins[i], carriesOut && f > .3 + .12 * i && f < .7 + .12 * i ? 1 : 0);
-    });
-    setDrive(this.d, Math.min(tt / P, 15) - .42, this.ws[0]);
-    const shown = Math.min(15, n + (f > .9 ? 1 : 0));
+    const run = cranking(t, .6, 15 * .95, 15), c = run.c;
+    counting(this.row, this.dr, run, t, 0, 15);
+    this.dr.disc.rotation.x = this.cr.rotation.x = -TAU * (c - .5);
+    const shown = Math.round(c);
     readout(`binary   ${H_(bitsOf(shown))}\ndecimal  ${shown}`);
   }
 });
 
 /* 4 */
-const A4 = 5, B4 = 3;
-const PLAN4 = (() => { const amt = [], cout = []; let c = 0; for (let i = 0; i < 4; i++){ const a = bitAt(A4, i), b = bitAt(B4, i); amt.push(b + c); const tot = a + b + c; c = tot >= 2 ? 1 : 0; cout.push(c); } return { amt, cout }; })();
+const A4 = 5, B4 = 3, K4 = .473, U4 = i => .125 + .25 * i;
+const PLAN4 = planAdd([0, 1, 2, 3].map(i => bitAt(A4, i)), B4);
 SCENES.push({
   title: 'Adding',
   text: 'Put a row of keys in front of the wheels. A pressed key turns its wheel one step on the next crank, and any carry passes to the left. Set the wheels to 5 (0101), press the keys for 3 (0011), turn the crank once, and the wheels read 8 (1000).',
-  dur: 10, cam: [[3.0, 2.9, 5.8], [.4, .8, .3]],
+  dur: 10, cam: [[3.4, 3.2, 6.6], [.35, .9, .3]],
   build(g){
-    g.add(board(4.2, 2.8)); g.add(post(-1.6, 1.15)); g.add(post(1.6, 1.15)); g.add(axle(-1.85, 1.85, 1.15));
-    Object.assign(this, binaryRow(g, 1.15));
-    this.d = drive(g, 1.37, 1.15, 2.3, 4, .42);
-    g.add(box(3.0, .14, .6, MAT.woodDark, 0, .07, .95));
-    this.keys = XS4.map(x => { const m = glowing(MAT.brass); const k = box(.32, .2, .34, m, x, .24, 1.05); g.add(k); return { k, m }; });
-    ['1', '2', '4', '8'].forEach((s, i) => lab(this, s, [XS4[i], 1.95, 0]));
-    lab(this, 'keys', [-1.85, .3, 1.05]);
+    const yT = 1.15 + .64, yL = 1.15 - .46;
+    g.add(board(4.9, 3.0)); stand(g, [-1.85, 2.0], yT, [1.15, yL, yT]); g.add(axle(-2.05, 2.2, 1.15)); g.add(rodX(4.0, .045, MAT.steel, .075, yT, 0));
+    this.row = wheelRow(g, { labels: BIN, r: .5, w: .44, xs: XS4, y: 1.15, M: 2, D: .64 });
+    g.add(frame(-1.72, 1.87, 1.15, .5, 8));
+    // every wheel gets its own pin on the crank shaft, a quarter turn apart, so one turn strikes the wheels one after another
+    this.drs = this.row.ws.map(w => drive(this.row.G, w, { d: .46, k: K4 }));
+    this.cr = crankShaft(g, -2.05, 2.65, yL);
+    g.add(box(4.0, .14, .46, MAT.woodDark, .45, .07, 1.0)); g.add(box(4.0, .14, .2, MAT.woodDark, .45, .07, .2));
+    // a key is a bar that slides back; the wedge on its far end shoves the pin disc sideways into line with its wheel
+    this.keys = this.drs.map(dr => {
+      const m = glowing(MAT.brass), k = new THREE.Group(); k.position.x = dr.x + .11;
+      k.add(box(.09, .07, 1.3, MAT.brass, 0, .175, .55)); k.add(box(.3, .17, .26, m, 0, .27, 1.1));
+      const wd = box(.03, .3, .32, MAT.brass, -.03, .36, 0); wd.rotation.y = -.229; k.add(wd);
+      g.add(k); return { k, m };
+    });
+    ['1', '2', '4', '8'].forEach((s, i) => lab(this, s, [XS4[i], 2.3, 0]));
+    lab(this, 'keys', [-1.7, .35, 1.2]);
   },
   update(t){
     const press = ease(seg(t, .8, 1.3)) * (1 - ease(seg(t, 7.2, 7.7)));
-    this.keys.forEach(({ k, m }, i) => { const b = bitAt(B4, i); k.position.z = 1.05 - .3 * press * b; glow(m, b * press * .8); });
-    let done = true;
-    this.ws.forEach((w, i) => {
-      const w0 = 2.0 + i * .55, fi = ease(seg(t, w0, w0 + .45));
-      if (fi < 1) done = false;
-      setWheel(w, bitAt(A4, i) + PLAN4.amt[i] * fi);
-      glow(this.pins[i], PLAN4.cout[i] && t > w0 + .2 && t < w0 + .75 ? 1 : 0);
+    const c = trap(seg(t, 1.8, 4.3), .2), at = u => 1.8 + 2.5 * trapInv(u, .2), pd = this.drs[0].pd, half = pd.lim / TAU;
+    this.keys.forEach(({ k, m }, i) => {
+      const b = bitAt(B4, i) * press, d = this.drs[i];
+      k.position.z = -.3 * b; glow(m, b * .45);
+      d.disc.position.x = d.x + .07 * (1 - b); d.disc.rotation.x = -TAU * (c - U4(i));
     });
-    setDrive(this.d, ease(seg(t, 1.8, 4.3)), this.ws[0]);
+    this.cr.rotation.x = -TAU * c;
+    const evs = PLAN4.evs.map(e => ({ ...e, p: pd.step(c, U4(e.i)), since: t - at(U4(e.i) + half) }));
+    this.row.set(PLAN4.start, evs);
+    const done = evs.every(e => e.p >= 1);
     readout(done ? `  0101   (5)\n+ 0011   (3)\n= ${H_('1000   (8)')}` : `  0101   (5)\n+ 0011   (3)\n= ${D_('…')}`);
   }
 });
+
+/* ---------- motion helpers: drops, snaps ---------- */
+// bounces after an impact at s = 0: the part leaves at speed v, is pulled back at g, and keeps e of its speed each time it lands
+function rebound(s, v, g, e = .3){ for (let i = 0; i < 4 && s >= 0; i++){ const d = 2 * v / g; if (s < d) return v * s - g * s * s / 2; s -= d; v *= e; } return 0; }
+// height above the floor, s seconds after being let go from height h: free fall, then small bounces
+function dropY(s, h, g, e = .3){ if (h <= 0) return 0; if (s <= 0) return h; const T = Math.sqrt(2 * h / g); return s < T ? h - g * s * s / 2 : rebound(s - T, e * g * T, g, e); }
+// a lever thrown by its spring: fraction of the way from centre to its stop, s seconds after it tips over.
+// It starts slowly, accelerates (rate k), reaches the stop at s = T and bounces off it by about amp
+function snapOver(s, T = .1, k = 30, amp = .08){
+  if (s <= 0) return 0;
+  if (s < T) return Math.sinh(k * s) / Math.sinh(k * T);
+  const v = .28 * k / Math.tanh(k * T);
+  return 1 - rebound(s - T, v, v * v / (2 * amp));
+}
+// inverse of ease(): how far through a slide a bar is when it has covered fraction f of its travel
+const unease = f => f < .5 ? Math.sqrt(f / 2) : 1 - Math.sqrt((1 - f) / 2);
+// coil spring along +y from 0 to 1; set scale.y to its length
+function coilSpring(turns, r, wire, mat){
+  const pts = [], n = Math.round(turns * 14);
+  for (let i = 0; i <= n; i++){ const a = TAU * turns * i / n; pts.push(new THREE.Vector3(Math.cos(a) * r, i / n, Math.sin(a) * r)); }
+  return mk(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), n * 2, wire, 6), mat);
+}
 
 /* 5 */
 const COMBOS = [[0, 0], [0, 1], [1, 0], [1, 1]];
@@ -424,54 +546,74 @@ SCENES.push({
   text: 'A pin falls through two sliding bars, A and B, only when both of their slots sit under it. That is AND, the same rule as the carry in step 4. Swap the slots for bumps under a paddle and either bar can lift it, which is OR. Konrad Zuse’s Z1 (1938) did its logic with sliding plates like these.',
   dur: 18, cam: [[3.0, 3.1, 7.2], [.15, .95, 0]],
   build(g){
-    g.add(board(6.4, 2.4));
-    const A = this.andG = new THREE.Group(); g.add(A);
-    const slotBar = (y) => { const b = new THREE.Group(); const half = (5.4 - .34) / 2; b.add(box(half, .2, .3, MAT.brass, -(.17 + half / 2), 0, 0)); b.add(box(half, .2, .3, MAT.brass, .17 + half / 2, 0, 0)); b.position.y = y; return b; };
+    // one long bench holds both rigs; the view slides along it from AND to OR
+    const D = this.D = 8.6, bench = this.bench = new THREE.Group(); g.add(bench);
+    const bd = board(6.4 + D, 2.4); bd.position.x = D / 2; bench.add(bd);
+    // each bar ends in a push rod and knob that pokes out through the right post: pushed in is 1
+    const knob = (b) => { b.add(rodX(.52, .045, MAT.steel, 2.14, 0, 0)); b.add(rodX(.14, .11, MAT.woodDark, 2.42, 0, 0)); };
+    const A = this.andG = new THREE.Group(); bench.add(A);
+    // a bar runs from -2.55 to 1.9 with a slot at its centre, joined across the slot by two thin rails
+    const slotBar = (y) => { const b = new THREE.Group(); b.add(box(2.38, .2, .3, MAT.brass, -1.36, 0, 0)); b.add(box(1.73, .2, .3, MAT.brass, 1.035, 0, 0)); [-.125, .125].forEach(z => b.add(box(.36, .2, .05, MAT.brass, 0, 0, z))); knob(b); b.position.y = y; return b; };
     this.barA = slotBar(1.25); this.barB = slotBar(.85); A.add(this.barA, this.barB);
-    [-2.95, 2.95].forEach(x => A.add(box(.26, 1.5, .5, MAT.woodDark, x, .75, 0)));
+    [-2.1, 2.1].forEach(x => A.add(box(.26, 1.5, .5, MAT.woodDark, x, .75, 0)));
     A.add(box(.26, 1.55, .26, MAT.woodDark, 0, .775, -.6)); A.add(box(.12, .08, .6, MAT.woodDark, 0, 1.5, -.3));
     const ring = mk(new THREE.TorusGeometry(.13, .03, 12, 32), MAT.brass, 0, 1.5, 0); ring.rotation.x = PI / 2; A.add(ring);
     this.pinM = glowing(MAT.brass);
-    this.pin = new THREE.Group(); this.pin.add(rodY(1.1, .085, this.pinM, 0, .55, 0)); this.pin.add(mk(new THREE.SphereGeometry(.14, 24, 16), this.pinM, 0, 1.12, 0)); A.add(this.pin);
+    this.pin = new THREE.Group(); this.pin.add(rodY(.98, .085, this.pinM, 0, .61, 0)); this.pin.add(mk(new THREE.SphereGeometry(.14, 24, 16), this.pinM, 0, 1.12, 0));
+    const tip = new THREE.ConeGeometry(.085, .12, 24); tip.rotateX(PI); this.pin.add(mk(tip, this.pinM, 0, .06, 0)); A.add(this.pin);
     this.outM = glowing(MAT.brass); A.add(mk(new THREE.CylinderGeometry(.22, .22, .1, 32), this.outM, 0, .45, 0)); A.add(box(.5, .4, .5, MAT.woodDark, 0, .2, 0));
-    const O = this.orG = new THREE.Group(); g.add(O);
-    const bumpBar = (z) => { const b = new THREE.Group(); b.add(box(5.4, .2, .26, MAT.brass, 0, 0, 0)); b.add(box(.32, .15, .24, MAT.brass, 0, .175, 0)); b.position.set(0, .85, z); return b; };
+    const O = this.orG = new THREE.Group(); O.position.x = D; bench.add(O);
+    // the bump is a ramp on both sides, so it can wedge under the paddle's edge and lift it
+    const ramp = new THREE.Shape(); ramp.moveTo(-.22, 0); ramp.lineTo(.22, 0); ramp.lineTo(.08, .15); ramp.lineTo(-.08, .15); ramp.closePath();
+    const rampG = new THREE.ExtrudeGeometry(ramp, { depth: .24, bevelEnabled: false }); rampG.translate(0, 0, -.12);
+    const bumpBar = (z) => { const b = new THREE.Group(); b.add(box(4.45, .2, .26, MAT.brass, -.325, 0, 0)); b.add(mk(rampG, MAT.brass, 0, .1, 0)); knob(b); b.position.set(0, .85, z); return b; };
     this.orA = bumpBar(.2); this.orB = bumpBar(-.2); O.add(this.orA, this.orB);
-    [-2.95, 2.95].forEach(x => O.add(box(.26, 1.1, .8, MAT.woodDark, x, .55, 0)));
+    [-2.1, 2.1].forEach(x => O.add(box(.26, 1.1, .8, MAT.woodDark, x, .55, 0)));
     this.padM = glowing(MAT.brass);
-    this.paddle = new THREE.Group(); this.paddle.add(box(.62, .06, .8, MAT.steel, 0, .03, 0)); this.paddle.add(rodY(.7, .05, MAT.steel, 0, .4, 0)); this.paddle.add(mk(new THREE.SphereGeometry(.13, 24, 16), this.padM, 0, .8, 0)); O.add(this.paddle);
+    this.paddle = new THREE.Group(); this.paddle.add(box(.52, .06, .8, MAT.steel, 0, .03, 0)); this.paddle.add(rodY(.7, .05, MAT.steel, 0, .4, 0)); this.paddle.add(mk(new THREE.SphereGeometry(.13, 24, 16), this.padM, 0, .8, 0)); O.add(this.paddle);
     O.add(box(.1, 1.9, .1, MAT.woodDark, 0, .95, -.65)); O.add(box(.1, .06, .6, MAT.woodDark, 0, 1.75, -.38));
-    lab(this, 'A', [-2.6, 1.25, .25], { when: t => t < 8.5 }); lab(this, 'B', [-2.6, .85, .25], { when: t => t < 8.5 });
-    lab(this, 'pin', [.45, 2.1, 0], { when: t => t < 8.5 });
-    lab(this, 'A', [-2.6, .85, .5], { when: t => t >= 9.2 }); lab(this, 'B', [-2.6, .85, -.5], { when: t => t >= 9.2 });
-    lab(this, 'paddle', [.6, 1.25, .4], { when: t => t >= 9.2 });
+    lab(this, 'A', [2.42, .3, 0], { obj: this.barA, when: t => t < 8.45 }); lab(this, 'B', [2.42, -.3, 0], { obj: this.barB, when: t => t < 8.45 });
+    lab(this, 'pin', [.45, 2.1, 0], { obj: A, when: t => t < 8.45 });
+    lab(this, 'A', [2.42, -.3, .1], { obj: this.orA, when: t => t >= 9.25 }); lab(this, 'B', [2.42, .3, -.1], { obj: this.orB, when: t => t >= 9.25 });
+    lab(this, 'paddle', [.6, 1.8, 0], { obj: O, when: t => t >= 9.25 });
   },
   update(t){
-    const isOr = t >= 8.8, T = isOr ? t - 8.8 : t;
-    // the AND rig sinks into the bench, the OR rig rises out of it
-    const sink = ease(seg(t, 8.3, 8.8)), rise = ease(seg(t, 8.8, 9.4));
-    this.andG.visible = !isOr; this.orG.visible = isOr;
-    this.andG.position.y = -2.2 * sink; this.orG.position.y = -2.2 * (1 - rise);
-    const { k, u } = comboAt(isOr ? T - .4 : T);
-    const cur = k < 0 ? [0, 0] : COMBOS[k], prev = k <= 0 ? [0, 0] : COMBOS[k - 1];
-    const slide = k < 0 ? 1 : ease(seg(u, .25, .6));
-    const xa = lerp(prev[0] ? 0 : .6, cur[0] ? 0 : .6, slide), xb = lerp(prev[1] ? 0 : .6, cur[1] ? 0 : .6, slide);
-    const rest = ([a, b]) => !a ? 1.35 : !b ? .95 : .5;
-    if (!isOr){
-      this.barA.position.x = xa; this.barB.position.x = xb;
-      const pr = rest(prev), nr = rest(cur);
-      this.pin.position.y = k < 0 ? 1.35 : u < .25 ? lerp(pr, 1.35, ease(seg(u, 0, .25))) : u < .6 ? 1.35 : lerp(1.35, nr, ease(seg(u, .6, .85)));
-      const out = cur[0] & cur[1] && u > .85 ? 1 : 0;
-      glow(this.pinM, out); glow(this.outM, out);
-    } else {
-      this.orA.position.x = xa; this.orB.position.x = xb;
-      const lift = Math.max(...[xa, xb].map(x => .15 * clamp(1 - Math.abs(x) / .4)));
-      this.paddle.position.y = .95 + lift;
-      glow(this.padM, lift > .12 ? 1 : 0);
+    const isOr = t >= 8.8;
+    // the view slides along the bench from the AND rig to the OR rig
+    this.bench.position.x = -this.D * ease(seg(t, 8.3, 9.4));
+    this.andG.visible = t < 9.4; this.orG.visible = t > 8.3;
+    // where a hand has pushed each bar by time T: pulled out to .5 is 0, pushed home is 1
+    const bars = (T) => {
+      const { k, u } = comboAt(T);
+      const cur = k < 0 ? [0, 0] : COMBOS[k], prev = k <= 0 ? [0, 0] : COMBOS[k - 1];
+      const f = k < 0 ? 1 : ease(seg(u, .25, .6));
+      return { k, u, cur, prev, xa: lerp(prev[0] ? 0 : .5, cur[0] ? 0 : .5, f), xb: lerp(prev[1] ? 0 : .5, cur[1] ? 0 : .5, f) };
+    };
+    // AND: the pin stands on whatever is under its tip (bar A, bar B, or the cup)
+    const a = bars(Math.min(t, 8.8));
+    this.barA.position.x = a.xa; this.barB.position.x = a.xb;
+    const rest = ([p, q]) => !p ? 1.35 : !q ? .95 : .5;
+    const pr = rest(a.prev), nr = rest(a.cur), G = 16;
+    let pinY = nr, uA = .85;                      // uA: when this row's answer is in
+    if (a.k > 0 && nr < pr){
+      // a slot edge slides out from under the tip when the bar is still .17 short of home; from then the pin is in free fall
+      const u0 = .25 + .35 * unease(1 - .17 / .5);
+      uA = u0 + Math.sqrt(2 * (pr - nr) / G);
+      pinY = nr + dropY(a.u - u0, pr - nr, G);
     }
+    this.pin.position.y = pinY;
+    const out = a.cur[0] & a.cur[1] && a.u >= uA ? 1 : 0;
+    glow(this.pinM, out); glow(this.outM, out);
+    // OR: the paddle rests on the higher of the two ramps under its edges
+    const o = bars(isOr ? t - 9.2 : -1);
+    this.orA.position.x = o.xa; this.orB.position.x = o.xb;
+    const lift = Math.max(...[o.xa, o.xb].map(x => .15 * clamp((.48 - Math.abs(x)) / .14)));
+    this.paddle.position.y = .95 + lift;
+    glow(this.padM, lift > .12 ? 1 : 0);
+    const { k, u } = isOr ? o : a, uDone = isOr ? .85 : uA;
     const name = isOr ? 'OR ' : 'AND';
     const rows = COMBOS.map(([a, b], i) => {
-      if (i > k || (i === k && u < .85)) return D_(`${a}   ${b}    ·`);
+      if (i > k || (i === k && u < uDone)) return D_(`${a}   ${b}    ·`);
       const o = isOr ? a | b : a & b, s = `${a}   ${b}    ${o}`;
       return i === k ? H_(s) : s;
     });
@@ -486,95 +628,137 @@ SCENES.push({
   dur: 9.5, cam: [[2.1, 2.6, 6.0], [.1, 1.2, 0]],
   build(g){
     g.add(board(4.2, 2.0));
-    g.add(box(.5, .9, .5, MAT.woodDark, 0, .45, 0));
+    // back plate carrying the pivot pin and the two stop pegs the lever rests against
+    g.add(box(1.5, 1.8, .14, MAT.woodDark, 0, .9, -.12));
+    g.add(rodZ(.4, .05, MAT.steel, 0, 1.2, .03));
+    [-.282, .282].forEach(x => g.add(rodZ(.28, .04, MAT.steel, x, 1.6, .08)));
     this.lm = glowing(MAT.brass);
-    this.lever = new THREE.Group(); this.lever.position.set(0, .95, .1);
+    this.lever = new THREE.Group(); this.lever.position.set(0, 1.2, .1);
     this.lever.add(box(.13, 1.3, .13, this.lm, 0, .65, 0)); this.lever.add(mk(new THREE.SphereGeometry(.15, 24, 16), this.lm, 0, 1.33, 0));
-    this.lever.add(rodZ(.2, .1, MAT.steel, 0, 0, 0));
-    // cam on the lever that rocks over the spring plunger
-    const cam = new THREE.Group(); cam.position.set(0, -.06, .28);
-    const cg = new THREE.CylinderGeometry(.12, .12, .1, 3); cg.rotateX(PI / 2); cg.rotateZ(PI / 2);
-    cam.add(mk(cg, MAT.brass)); this.lever.add(cam);
+    this.lever.add(rodZ(.15, .1, MAT.brass, 0, 0, 0));
+    // tail below the pivot: its rounded nose rides over the spring catch
+    this.lever.add(box(.1, .4, .13, this.lm, 0, -.2, 0)); this.lever.add(rodZ(.13, .065, this.lm, 0, -.4, 0));
     g.add(this.lever);
-    const sp = new THREE.Group(); for (let i = 0; i < 6; i++){ const tor = mk(new THREE.TorusGeometry(.07, .015, 8, 20), MAT.steel, 0, .5 + i * .045, .38); tor.rotation.x = PI / 2; sp.add(tor); } g.add(sp);
-    g.add(rodY(.1, .03, MAT.steel, 0, .8, .38));
-    this.setRod = rodX(1.3, .05, MAT.steel, 0, 2.18, .1); g.add(this.setRod);
-    this.resRod = rodX(1.3, .05, MAT.steel, 0, 2.18, .1); g.add(this.resRod);
-    [-1.85, 1.85].forEach(x => g.add(box(.26, 2.3, .4, MAT.woodDark, x, 1.15, .1)));
-    lab(this, 'set', [-1.5, 2.55, .1], { hot: t => t >= 1.5 && t < 2.1 }); lab(this, 'reset', [1.5, 2.55, .1], { hot: t => t >= 5.5 && t < 6.1 });
+    // spring catch: a wedge on a plunger, pushed up by a coil spring that stands on a guide block
+    const wedge = new THREE.Shape(); wedge.moveTo(0, 0); wedge.lineTo(.23, -.23); wedge.lineTo(-.23, -.23); wedge.closePath();
+    const wg = new THREE.ExtrudeGeometry(wedge, { depth: .13, bevelEnabled: false }); wg.translate(0, 0, -.065);
+    this.catch = new THREE.Group(); this.catch.position.set(0, .9, .1);
+    this.catch.add(mk(wg, MAT.steel)); this.catch.add(rodY(.4, .035, MAT.steel, 0, -.43, 0)); g.add(this.catch);
+    g.add(box(.3, .3, .28, MAT.woodDark, 0, .15, .09));
+    this.spring = coilSpring(4, .08, .014, MAT.steel); this.spring.position.set(0, .3, .1); g.add(this.spring);
+    // push rods with a knob on the outer end; each group's origin is the rod tip
+    const pushRod = (dir) => { const r = new THREE.Group(); r.add(rodX(1.4, .05, MAT.steel, -dir * .7, 0, 0)); r.add(rodX(.12, .1, MAT.woodDark, -dir * 1.4, 0, 0)); r.position.set(-dir * .85, 2.43, .1); g.add(r); return r; };
+    this.setRod = pushRod(1); this.resRod = pushRod(-1);
+    [-1.5, 1.5].forEach(x => g.add(box(.26, 2.55, .4, MAT.woodDark, x, 1.275, .1)));
+    lab(this, 'set', [-.95, 2.12, .1], { hot: t => t >= 1.5 && t < 2.1 }); lab(this, 'reset', [.95, 2.12, .1], { hot: t => t >= 5.5 && t < 6.1 });
     lab(this, '0', [-.75, .25, .6]); lab(this, '1', [.75, .25, .6]);
   },
   update(t){
-    const L = 1.33, TOP = Math.sin(.4) * L;           // lever top x at rest: ±TOP
-    const tipS = -.85 + 1.2 * Math.sin(PI * seg(t, 1.5, 2.1));
-    const tipR = .85 - 1.2 * Math.sin(PI * seg(t, 5.5, 6.1));
-    let x;
-    if (t < 1.5) x = -TOP;
-    else if (t < 1.62) x = Math.max(-TOP, tipS + .15);
-    else if (t < 5.5) x = lerp(.005, TOP, ease(seg(t, 1.62, 1.72)));
-    else if (t < 5.62) x = Math.min(TOP, tipR - .15);
-    else x = lerp(-.005, -TOP, ease(seg(t, 5.62, 5.72)));
-    this.lever.rotation.z = -Math.asin(clamp(x / L, -1, 1));
+    const L = 1.33, TOP = Math.sin(.4) * L, PY = 1.2, RY = 2.43;   // lever top x at rest: ±TOP; pivot and rod heights
+    // rod tip x, tau seconds into a tap from the left: it creeps in for .4 s, stops just past centre, then pulls back
+    const tipAt = tau => tau < .45 ? -.85 + .8 * ease(seg(tau, 0, .4)) : -.05 - .8 * ease(seg(tau, .45, .6));
+    // lever top x while the rod tip is touching the ball
+    const ride = tip => { let x = tip + .13; for (let i = 0; i < 4; i++) x = tip + Math.sqrt(Math.max(0, .0225 - (PY + Math.sqrt(L * L - x * x) - RY) ** 2)); return x; };
+    // the rod pushes the lever up to centre against the spring; from there the spring throws it to its stop
+    const tc = .4 * unease((.85 - Math.sqrt(.0225 - (PY + L - RY) ** 2)) / .8);
+    const v0 = (ride(tipAt(tc)) - ride(tipAt(tc - .004))) / .004, K = 22, Ts = Math.asinh(TOP * K / v0) / K;
+    const push = tau => tau <= 0 ? -TOP : tau < tc ? Math.max(-TOP, ride(tipAt(tau))) : TOP * snapOver(tau - tc, Ts, K, .15);
+    const x = t < 5.5 ? push(t - 1.5) : -push(t - 5.5);
+    const th = Math.asin(clamp(x / L, -1, 1));
+    this.lever.rotation.z = -th;
     const s = x > 0 ? 1 : 0;
     glow(this.lm, s ? .7 : 0);
-    this.setRod.position.x = Math.min(tipS, x - .15) - .65;
-    this.resRod.position.x = Math.max(tipR, x + .15) + .65;
+    this.setRod.position.x = t >= 1.5 && t < 2.1 ? tipAt(t - 1.5) : -.85;
+    this.resRod.position.x = t >= 5.5 && t < 6.1 ? -tipAt(t - 5.5) : .85;
+    // the catch sits wherever the tail's nose lets it: pressed down as the nose crosses its peak, up again on either side
+    const nx = Math.abs(.4 * Math.sin(th)), ny = PY - .4 * Math.cos(th);
+    const ya = nx < .046 ? ny - Math.sqrt(.065 * .065 - nx * nx) : ny + nx - .065 * Math.SQRT2;
+    this.catch.position.y = ya; this.spring.scale.y = ya - .53;
     const msg = t < 1.5 ? 'holding 0' : t < 2.1 ? 'set pushes' : t < 5.5 ? 'rod gone, still holding 1' : t < 6.1 ? 'reset pushes' : 'holding 0';
     readout(`stored  ${s ? H_('1') : '0'}\n${D_(msg)}`);
   }
 });
 
 /* 7 */
-const TR7 = [...XS4, -1.6];
+const K7 = .473, U7 = i => .3 + .175 * (i + .5), UC7 = .55, D7 = 3.4, S7 = .8;
 const PROG = [{ name: 'CLEAR', pegs: [4] }, { name: 'ADD 5', pegs: [0, 2], add: 5 }, { name: 'ADD 3', pegs: [0, 1], add: 3 }, { name: 'ADD 6', pegs: [1, 2], add: 6 }];
-const PLAN7 = (() => { let v = 6; const steps = [0, 1, 2, 3].map(i => bitAt(v, i)); const out = [];
-  for (const p of PROG){
-    const base = steps.slice(), amt = [], vals = { before: v };
-    if (!p.add){ for (let i = 0; i < 4; i++) amt.push(bitAt(v, i)); v = 0; }
-    else { let c = 0; for (let i = 0; i < 4; i++){ const a = bitAt(v, i), b = bitAt(p.add, i); amt.push(b + c); c = a + b + c >= 2 ? 1 : 0; } v = v + p.add; }
-    amt.forEach((a, i) => steps[i] += a); vals.after = v; out.push({ base, amt, ...vals });
-  } return out; })();
-const D7 = 3.4;
+const PLAN7 = (() => { let s = [0, 1, 2, 3].map(i => bitAt(6, i)), v = 6;
+  return PROG.map(p => {
+    const start = s.slice(), before = v; let evs;
+    if (p.add){ const pl = planAdd(s, p.add); evs = pl.evs.map(e => ({ ...e, u: U7(e.i) })); s = pl.end; v += p.add; }
+    else { evs = s.map((x, i) => x & 1 ? { i, L: 0, u: UC7, quiet: true } : null).filter(Boolean); s = s.map(x => x + (x & 1)); v = 0; }
+    return { start, evs, before, after: v };
+  }); })();
 SCENES.push({
   title: 'Running a program',
-  text: 'Pegs on a drum hold the program, as in a music box. Each row of pegs is one instruction. A peg lifts the follower above it, and a lifted follower steps its wheel, while the far-left track pushes the clear bar instead. Each quarter turn of the crank fetches a row, decodes it, adds it in and leaves the result. That cycle is a processor, and the crank is its clock.',
-  dur: 15, cam: [[3.9, 3.6, 7.7], [-.6, 1.35, 0]],
+  text: 'Pegs on a drum hold the program, as in a music box. Each row of pegs is one instruction. A peg lifts the follower above it, and a lifted follower lets the crank step its wheel, while the far-left track works the clear bar instead. Each turn of the crank fetches a row, decodes it, adds it in and leaves the result. That cycle is a processor, and the crank is its clock.',
+  dur: 15, cam: [[4.0, 3.8, 8.2], [.2, 1.6, 0]],
   build(g){
-    g.add(board(5.8, 2.8));
-    g.add(post(-2.1, 2.5)); g.add(post(2.1, 2.5));
-    g.add(axle(-2.3, 2.7, .95)); g.add(axle(-2.3, 2.3, 2.5));
+    const yA = 2.5, yP = yA - .46 * S7, yT = yA + .64 * S7, yD = .95, d7 = yP - yD, a7 = d7 * GEN4.k;
+    g.add(board(6.6, 3.0)); stand(g, [-2.2, 2.2], yT + .05, [yD, yP, yA]);
+    g.add(axle(-2.45, 2.75, yD));
     const drumGeo = new THREE.CylinderGeometry(.55, .55, 3.6, 64); drumGeo.rotateZ(PI / 2);
-    this.drum = mk(drumGeo, MAT.woodDark, 0, .95, 0); g.add(this.drum);
+    this.drum = mk(drumGeo, MAT.woodDark, 0, yD, 0); g.add(this.drum);
+    // the wheels of step 4, smaller, with the pin shaft under them
+    const row = this.row = wheelRow(g, { labels: BIN, r: .5, w: .44, xs: XS4, y: yA, M: 2, D: .64, txAll: true }), G = row.G;
+    G.scale.setScalar(S7);
+    G.add(axle(-2.9, 2.9, 0)); G.add(axle(-2.9, 3.42, -.46));
+    this.drs = row.ws.map(w => drive(G, w, { d: .46, k: K7 }));
+    const xc = this.xc = XS4[3] - .22 - .36;
+    this.cd = pinDisc(this.drs[0].a); this.cd.position.set(xc, -.46, 0); G.add(this.cd);
+    // clear: a rocker on the wheel shaft. The fifth pin strikes its tail and its comb knocks every 1 on to 0.
+    this.clrM = glowing(MAT.brass);
+    const cb = this.comb = new THREE.Group(), fy = -.117, xa = xc - .065; G.add(cb);
+    cb.add(box(.05, .34, .1, this.clrM, xa, -.17, 0)); cb.add(rodX(.1, .11, this.clrM, xa, 0, 0));
+    cb.add(box(.05, .06, .64, this.clrM, xa, fy, -.3));
+    cb.add(rodX(XS4[0] - xa + .1, .035, this.clrM, (XS4[0] + xa) / 2 - .05, fy, -.62));
+    row.ws.forEach(w => cb.add(box(.05, .05, .22, this.clrM, w.position.x - .265, fy, -.51)));
+    // the carry levers hang from a bar the clear follower can lift
+    this.top = rodX(3.6, .045, MAT.steel, -.2, .64, 0); G.add(this.top);
+    // followers: a rod riding the drum, with a wedge on top that shoves its pin disc into line
+    const fx = this.fx = [...this.drs.map(d => d.x), xc].map(x => (x + .07 + .05) * S7 + .02);
     const pegGeo = new THREE.CylinderGeometry(.07, .07, .2, 16);
-    PROG.forEach((p, k) => { const th = PI / 2 + k * PI / 2; p.pegs.forEach(j => { const m = mk(pegGeo, MAT.brass, TR7[j], (.55 + .07) * Math.sin(th), (.55 + .07) * Math.cos(th)); m.rotation.x = PI / 2 - th; this.drum.add(m); }); });
-    Object.assign(this, binaryRow(g, 2.5, .38, .42));
-    this.fol = TR7.map(x => { const m = glowing(MAT.steel); const r = rodY(.5, .045, m, x, 1.77, 0); g.add(r); return { r, m }; });
-    g.add(box(3.6, .06, .3, MAT.woodDark, -.25, 1.97, -.25));
-    this.clrM = glowing(MAT.brass); g.add(box(3.0, .08, .08, this.clrM, -.1, 2.5, -.48)); this.clrL = box(.08, .46, .5, this.clrM, -1.6, 2.27, -.24); g.add(this.clrL);
-    this.cr = crank(); this.cr.position.set(2.6, .95, 0); g.add(this.cr);
-    ['1', '2', '4', '8'].forEach((s, i) => lab(this, s, [XS4[i], 3.15, 0]));
-    lab(this, 'clear', [-1.6, 1.55, .6]);
-    lab(this, 'drum', [-2.3, .95, .9]); lab(this, 'followers', [2.2, 1.85, .4]);
+    PROG.forEach((p, k) => { const th = PI / 2 + k * PI / 2; p.pegs.forEach(j => { const m = mk(pegGeo, MAT.brass, fx[j], (.55 + .07) * Math.sin(th), (.55 + .07) * Math.cos(th)); m.rotation.x = PI / 2 - th; this.drum.add(m); }); });
+    this.fol = fx.map((x, j) => {
+      const m = glowing(MAT.steel), f = new THREE.Group(); f.position.x = x;
+      f.add(rodY(.42, .04, m, 0, yD + .55 + .21, 0));
+      const wd = box(.03, .2, .16, MAT.brass, .01, yD + .55 + .46, 0); wd.rotation.z = -.36; f.add(wd);
+      if (j === 4){ f.add(box(.5, .04, .3, MAT.steel, -.2, yD + .55 + .34, -.12)); f.add(rodY(yT - 1.84 + .15, .03, MAT.steel, -.42, (yT + 1.84 + .15) / 2, -.24)); f.add(box(.06, .06, .3, MAT.steel, -.42, yT + .15, -.12)); }
+      g.add(f); return { f, m };
+    });
+    g.add(box(4.14, .05, .24, MAT.woodDark, 0, 1.68, 0));
+    // the crank arm carries a pin that turns the drum a quarter turn at the start of each turn of the crank
+    const cross = slotWheel(4, d7 * GEN4.R, d7 - a7 - .07, .065, .06, PI / 4); cross.position.x = 2.5; this.drum.add(cross);
+    const cr = this.cr = new THREE.Group(); cr.position.set(2.64, yP, 0);
+    cr.add(rodX(.16, .11, MAT.brass, 0, 0, 0)); cr.add(box(.07, a7 + .14, .14, MAT.brass, 0, a7 / 2, 0));
+    cr.add(rodX(.2, .05, MAT.steel, -.1, a7, 0)); cr.add(rodX(.34, .065, MAT.woodDark, .2, a7, 0));
+    g.add(cr);
+    ['1', '2', '4', '8'].forEach((s, i) => lab(this, s, [XS4[i] * S7, yT + .42, 0]));
+    lab(this, 'clear', [fx[4] - .5, 1.9, .5]);
+    lab(this, 'drum', [-2.45, yD, .9]); lab(this, 'followers', [.3, 1.45, .75]);
+    lab(this, 'crank', [.25, a7 + .22, 0], { obj: cr });
   },
   update(t){
-    const k = clamp(Math.floor(t / D7), 0, 3), lt = Math.min(t - k * D7, t >= 4 * D7 ? 9 : 99), end = t >= 4 * D7;
-    const alpha = ((end ? 3 : k - 1) + (end ? 0 : ease(seg(lt, 0, .9)))) * PI / 2;
-    this.drum.rotation.x = alpha; this.cr.rotation.x = alpha;
-    const stage = end ? -1 : lt < .9 ? 0 : lt < 1.5 ? 1 : lt < 2.7 ? 2 : 3;
-    // followers
-    TR7.forEach((x, j) => {
+    const k = clamp(Math.floor(t / D7), 0, 3), lt = t - k * D7, end = t >= 4 * D7;
+    const c = trap(lt / 2.8, .15), at = u => k * D7 + 2.8 * trapInv(u, .15), pd = this.drs[0].pd, half = pd.lim / TAU;
+    const alpha = (k - 1 + GEN4.step(c, .125)) * PI / 2;
+    this.drum.rotation.x = alpha; this.cr.rotation.x = PI - TAU * (c - .125);
+    // followers ride the pegs
+    const lifts = this.fx.map((x, j) => {
       let lift = 0;
-      PROG.forEach((p, q) => { if (!p.pegs.includes(j)) return; let d = ((PI / 2 + q * PI / 2 - alpha) - PI / 2) % TAU; if (d > PI) d -= TAU; if (d < -PI) d += TAU; lift = Math.max(lift, clamp(1 - Math.abs(d) / .45)); });
-      this.fol[j].r.position.y = 1.77 + .15 * ease(lift); if (j === 4) this.clrL.position.y = 2.27 + .15 * ease(lift); glow(this.fol[j].m, lift > .7 ? 1 : 0);
+      PROG.forEach((p, q) => { if (!p.pegs.includes(j)) return; let d = (q * PI / 2 - alpha) % TAU; if (d > PI) d -= TAU; if (d < -PI) d += TAU; lift = Math.max(lift, clamp(1 - Math.abs(d) / .45)); });
+      lift = ease(lift); this.fol[j].f.position.y = .15 * lift; glow(this.fol[j].m, lift > .7 ? .8 : 0); return lift;
     });
+    this.drs.forEach((d, i) => { d.disc.position.x = d.x + .07 * (1 - lifts[i]); d.disc.rotation.x = -TAU * (c - U7(i)); });
+    this.cd.position.x = this.xc + .07 * (1 - lifts[4]); this.cd.rotation.x = -TAU * (c - UC7);
+    const up = .64 + .19 * lifts[4]; this.top.position.y = up; this.row.levers.forEach(lv => lv.position.y = up);
     const P = PLAN7[k];
-    this.ws.forEach((w, i) => {
-      const w0 = 1.5 + i * .25, fi = end ? 1 : ease(seg(lt, w0, w0 + .35));
-      setWheel(w, P.base[i] + P.amt[i] * fi);
-      glow(this.pins[i], !end && PROG[k].add && P.amt[i] === 2 || (!end && PROG[k].add && i < 3 && P.amt[i + 1] > bitAt(PROG[k].add, i + 1)) ? (lt > w0 + .1 && lt < w0 + .5 ? 1 : 0) : 0);
-    });
-    glow(this.clrM, k === 0 && stage >= 1 && stage <= 2 ? 1 : 0);
-    const val = end ? PLAN7[3].after : stage === 3 ? P.after : P.before;
+    this.row.set(P.start, P.evs.map(e => ({ ...e, p: pd.step(c, e.u), since: t - at(e.u + half) })));
+    const clr = !PROG[k].add, q = clr ? pd.step(c, UC7) : 0;
+    this.comb.rotation.x = -PI / 8 + PI / 4 * (q >= 1 ? settle(t - at(UC7 + half)) : q);
+    glow(this.clrM, q > 0 && q < 1 ? 1 : 0);
+    const stage = end ? -1 : c >= 1 ? 3 : c < .18 ? 0 : c < .3 ? 1 : 2;
+    const val = end || stage === 3 ? P.after : P.before;
     const prog = PROG.map((p, q) => { const s = `${q}  ${p.name.padEnd(6)}`; return q === k && !end ? H_('▸ ' + s) : '  ' + s; }).join('\n');
     const stages = ['fetch', 'decode', 'execute', 'write'].map((s, q) => q === stage ? H_(s) : D_(s)).join(' ');
     readout(`${prog}\n\n${stages}\nwheels  ${bitsOf(val)} = ${H_(val)}`);
@@ -674,6 +858,9 @@ SCENES.push({
     for (let i = 0; i < 9; i++){ const tor = mk(new THREE.TorusGeometry(.225, .018, 8, 32), this.cm, -.22 + i * .055, 0, 0); tor.rotation.y = PI / 2; coil.add(tor); }
     coil.add(rodX(.62, .1, MAT.iron, -.05, 0, 0));
     R.add(coil); R.add(box(.3, 1.0, .3, MAT.woodDark, .66, .5, 0));
+    // a post behind the lever carries its back stop and the return spring
+    R.add(box(.14, 1.2, .2, MAT.woodDark, -1.0, .6, 0)); R.add(rodX(.63, .03, MAT.brass, -.615, .82, 0));
+    this.spring = coilSpring(7, .05, .012, MAT.steel); this.spring.position.set(-.93, 1.05, 0); R.add(this.spring);
     this.die = new THREE.Group(); g.add(this.die);
     const dieTex = canvasTex(512, 512, (x, w) => { x.fillStyle = '#2b3646'; x.fillRect(0, 0, w, w); x.strokeStyle = 'rgba(160,190,220,.18)'; x.lineWidth = 1; for (let i = 0; i <= w; i += 16){ x.beginPath(); x.moveTo(i, 0); x.lineTo(i, w); x.stroke(); x.beginPath(); x.moveTo(0, i); x.lineTo(w, i); x.stroke(); } });
     this.die.add(mk(new THREE.BoxGeometry(2.4, .1, 2.4), new THREE.MeshStandardMaterial({ map: dieTex, metalness: .7, roughness: .25 }), 0, .05, 0));
@@ -688,9 +875,21 @@ SCENES.push({
   },
   update(t){
     this.on = (t > .8 && t < 1.9) || (t > 2.6 && t < 3.7) ? 1 : 0;
-    const pull = this.on ? ease(seg(((t > 2.6 ? t - 2.6 : t - .8)), 0, .12)) : 0;
-    this.lever.rotation.z = lerp(.3, -.32, pull);
-    glow(this.lm, this.on ? .6 : 0); glow(this.cm, this.on ? .55 : 0);
+    // q: how far the lever has swung from its back stop toward the iron core (they touch at .7 rad)
+    const SW = .7; let q;
+    if (this.on){
+      // the magnet pulls harder as the gap closes, so the lever speeds up all the way in, hits the core and stops with a tiny bounce
+      const s = t - (t > 2.6 ? 2.6 : .8), Tp = .14;
+      q = s < Tp ? SW * Math.pow(s / Tp, 3) : SW - rebound(s - Tp, 2.2, 110);
+    } else {
+      // power off: the spring pulls it back with a steady force and it bounces on the stop
+      q = dropY(t - (t >= 3.7 ? 3.7 : t >= 1.9 ? 1.9 : -9), SW, 55);
+    }
+    const rz = this.lever.rotation.z = .3 - q;
+    // the spring stretches from its post to a point on the lever
+    const dx = -.15 - .55 * Math.sin(rz) - .055 * Math.cos(rz) + .93, dy = .52 + .55 * Math.cos(rz) - .055 * Math.sin(rz) - 1.05;
+    this.spring.scale.y = Math.hypot(dx, dy); this.spring.rotation.z = Math.atan2(dy, dx) - PI / 2;
+    glow(this.lm, q > SW - .06 ? .6 : 0); glow(this.cm, this.on ? .55 : 0);
     const shrink = 1 - ease(seg(t, 4.4, 5.4));
     fadeIn(this.relay, shrink);
     this.relay.position.set(.15 * (1 - shrink), .7 * (1 - shrink), 0);
@@ -832,8 +1031,10 @@ SCENES.push({
     const out = ease(seg(t, 7.8, 8.8)), inn = ease(seg(t, 8.6, 9.6));
     fadeIn(this.pkg, 1 - out); fadeIn(this.fin, inn);
     this.fin.position.set(0, .2, .2); this.fin.scale.setScalar(Math.max(.001, inn * 1.1));
-    const flip = Math.sin((t - 8.6) * 4.2) > 0 ? 1 : 0;
-    this.flev.rotation.z = flip ? -.38 : .38; glow(this.flm, flip ? .7 : 0);
+    // the lever snaps from stop to stop like the latch in step 6: slow off one stop, thrown across, a bounce on the other
+    const HP = PI / 4.2, n = Math.floor((t - 8.6) / HP), go = n < 0 ? 0 : snapOver(t - 8.6 - n * HP, .16, 25, .07);
+    const fz = n % 2 ? -.38 + .76 * go : .38 - .76 * go;
+    this.flev.rotation.z = fz; glow(this.flm, fz < 0 ? .7 : 0);
     readout(t < 3.6 ? `two dies, each at the reticle limit\n${t > 2 ? H_('joined by NV-HBI: 10 TB/s') : ' '}\n ` : t < 8 ? `software sees ${H_('one GPU')}\n208 billion transistors\n8 stacks of HBM memory` : `${H_('208 billion')} switches\neach one flipping on and off\n `);
     big(`× 208,000,000,000<small>the switch from step 10, in silicon</small>`, t > 9.2);
   }

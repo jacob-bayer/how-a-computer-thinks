@@ -14,7 +14,7 @@ A single-page 3D explainer, built with Three.js. In 13 small steps it goes from 
 
 ```
 npm install            # only needed for test.html / screenshots
-npm run serve          # http://localhost:8765/index.html
+npm run serve          # http://localhost:8765/index.html (pick another port if 8765 is taken)
 npm run test-page      # then open /test.html offline
 ```
 
@@ -34,7 +34,12 @@ For headless WebGL, launch Chromium with `--use-angle=swiftshader --enable-unsaf
 - Helpers:
   - Shapes: `box`, `rodX/Y/Z`, `board`, `post`, `axle`, `crank`, `gear`.
   - Wheels: `wheel(labels, r, w)` and `setWheel(w, v)`. The digit texture is drawn rotated, so digits read upright at the front and roll downward like an odometer.
-  - `drive()` / `setDrive()` put a crank on a lower shaft, with one pin per turn nudging a gear on the wheel shaft. The two shafts turn in opposite directions, as meshed gears do.
+  - Linkages (the rule: a driven part takes its angle from the part that pushes it, never from its own tween):
+    - `pinDrive(N, k)` is one pin on the crank shaft entering a slot in an N-slot wheel. `step(u, u0)` gives the wheel's progress through one step at crank phase `u`. The default `k` is a true Geneva drive (gentle start and stop). A larger `k` is a shorter kick, used where four pins must strike in turn within one crank turn (steps 4 and 7).
+    - `drive(parent, wheel, {d, k})` fits the slotted wheel and hangs a `pinDisc` under it. `crankShaft()` adds the shaft and crank.
+    - `wheelRow()` builds wheels on one shaft with a carry lever in each gap. A pin on a wheel swings the lever as the wheel wraps, the lever's blade pushes a pin on the next wheel, and a spring throws the lever back (`settle`). `row.set(base, strokes)` positions everything. `lag` is the slack that makes a run of carries ripple.
+    - `counting()` drives a row from a crank (steps 2, 3). `planAdd()` works out which wheels are struck and which carries follow (steps 4, 7).
+    - `cranking()` / `trap()` / `trapInv()` model a hand on the crank: speed up, hold a pace, slow to a stop.
   - `glowing()` / `glow()` set emissive highlights for active parts.
 - Materials are in `MAT`: wood, woodDark, brass, steel, iron, copper, silicon.
 
@@ -43,10 +48,10 @@ For headless WebGL, launch Chromium with `--use-angle=swiftshader --enable-unsaf
 1. Digit wheel and crank
 2. Carry to a tens wheel
 3. Binary wheels counting to 15
-4. Keys add 5 + 3 with a ripple carry
+4. Keys add 5 + 3 with a ripple carry (each key wedges a pin disc into line with its wheel)
 5. AND with slotted bars and a pin, then OR with bumps and a paddle (Zuse Z1)
 6. Spring-catch lever as a 1-bit latch
-7. Program drum with pegs and followers running CLEAR / ADD 5 / ADD 3 / ADD 6
+7. Program drum with pegs and followers running CLEAR / ADD 5 / ADD 3 / ADD 6. One crank turn per instruction: the crank arm's pin turns the drum a quarter turn through a Maltese cross, lifted followers wedge pin discs into line, and the pins strike the wheels in turn
 8. The Bombe's 108 drums, as the GPU idea
 9. A 4×4 grid of units doing a matrix multiply
 10. Relay, then shrink to a silicon die
@@ -58,7 +63,7 @@ For headless WebGL, launch Chromium with `--use-angle=swiftshader --enable-unsaf
 
 - Lead with the point. The copy should be plain and short, with no AI-sounding phrasing: no colon reveals, no "not X but Y", no stock lines, no em-dash asides.
 - Captions must be accurate. Every claim has been checked: Pascal and Schickard, Zuse's Z1 (1938) and Z3 (1941), the Bombe (Turing with Welchman, 36 Enigma equivalents, 108 drums), the 26×33 mm reticle at 4× reduction, Blackwell's two reticle-limited dies, NV-HBI at 10 TB/s and 208B transistors.
-- Mechanisms should be physically plausible, and readouts must never contradict what the machine shows.
+- Mechanisms should be physically plausible, and readouts must never contradict what the machine shows. Nothing moves unless something visibly pushes it: parts that push each other touch, falling parts accelerate, sprung parts snap and settle. Plain ease-in-out is for hands only.
 - It must work on a phone (most viewing happens there). Check at a 390 px width.
 
 ## Open ideas, not done yet
@@ -66,5 +71,4 @@ For headless WebGL, launch Chromium with `--use-angle=swiftshader --enable-unsaf
 - Step 8: show the GPU idea mechanically, with one program drum driving many rows of step-7 wheels fed different numbers. Keep the Bombe as historical context.
 - Steps 1–2: a solid window plate instead of two thin bars, so only one digit is visible.
 - Labels for moving parts ("crank", "wafer") should track the part.
-- Step 7: an explicit mechanical link from a lifted follower into its wheel.
 - Optional: drag to orbit the camera, without stealing page scroll on touch.
