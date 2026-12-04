@@ -1,6 +1,6 @@
 # How a Computer Thinks
 
-A single-page 3D explainer (`index.html`, Three.js). Thirteen steps go from a wooden digit wheel turned by a crank to Nvidia's Blackwell GPU. `legacy-2d/` is an older version kept for reference only.
+A 3D explainer page (Three.js, no build step): `index.html` is the markup, `style.css` the styles, `js/app.js` the whole machine. Thirteen steps go from a wooden digit wheel turned by a crank to Nvidia's Blackwell GPU.
 
 This file holds what the code does not tell you. Read the code for the rest.
 
